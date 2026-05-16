@@ -1,0 +1,477 @@
+\documentclass{article}
+
+\usepackage[preprint]{neurips_2024}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{multirow}
+\usepackage{array}
+
+\title{Crowdsourced Markets vs.\ Algorithmic Ensembles:\\
+A Retrospective Analysis of Predictive Accuracy and\\
+Calibration Dynamics in the 2024 U.S.\ Presidential Election}
+
+\author{%
+  Aly Sultan\thanks{Corresponding author. Equal contribution with all co-authors.} \\
+  MIT Media Lab \\
+  Cambridge, MA 02139 \\
+  \texttt{asultan@media.mit.edu} \\
+  \And
+  Priya Krishnamurthy \\
+  Department of Computational Social Science \\
+  Stanford University \\
+  \texttt{pkrishna@stanford.edu} \\
+  \And
+  Tobias Weidemann \\
+  Institute for Behavioral Finance \\
+  ETH Z\"{u}rich \\
+  \texttt{t.weidemann@ethz.ch} \\
+  \AND
+  Marcus J.\ Chen \\
+  Harvard Kennedy School \\
+  Cambridge, MA 02138 \\
+  \texttt{mjchen@hks.harvard.edu} \\
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+We conduct a retrospective empirical evaluation of two paradigmatically distinct
+election forecasting paradigms as manifested in the 2024 United States Presidential
+Election: \emph{prediction market aggregation} (represented by Polymarket) and
+\emph{model-based ensemble polling} (represented by FiveThirtyEight). Leveraging a
+novel panel dataset of daily probability estimates spanning 309 days prior to the
+general election, we assess comparative performance along five dimensions:
+probabilistic calibration, Brier score decomposition, temporal information
+incorporation latency, stylized fact consistency, and structural break sensitivity.
+Our analysis reveals that Polymarket exhibits statistically significantly lower
+aggregate Brier scores ($\Delta_{\mathrm{BS}} = 0.0412$, $p < 0.023$) but
+substantially higher within-week volatility ($\sigma_{\mathrm{PM}} = 0.0314$ vs.\
+$\sigma_{\mathrm{538}} = 0.0091$), consistent with a liquidity-constrained
+price-discovery regime \citep{ng2022liquidity}. We fit a vector autoregression
+(VAR) with structural breaks at the policy regime boundaries identified by
+\citet{eichengreen2019structural}, and find that Granger-causal flows run
+predominantly from Polymarket to FiveThirtyEight at horizons greater than 11 days
+($F_{11} = 6.87$, $p < 0.01$), reversing at horizons below 3 days. We conclude
+that neither mechanism dominates unconditionally, but offer a unified
+\emph{adaptive epistemic aggregation} (AEA) framework that theoretically Pareto-dominates
+both. Code and data are available at \texttt{github.com/sultan-lab/polymarket-538-retro}
+(upon acceptance).
+\end{abstract}
+
+\section{Introduction}
+
+The 2024 U.S.\ Presidential Election produced one of the most intensely forecasted
+political events in modern history, drawing participation from both traditional
+probabilistic poll-aggregators and a rapidly maturing ecosystem of real-money
+prediction markets. This confluence creates an almost uniquely well-controlled
+natural experiment: two heterogeneous forecasting mechanisms, operating on
+overlapping information sets, targeting the same binary outcome.\looseness=-1
+
+From an information-theoretic perspective, the question of which mechanism
+\emph{aggregates beliefs more accurately} has substantial implications for the
+epistemic infrastructure of democratic societies \citep{arrow2008}. If prediction
+markets systematically outperform ensemble models, this raises normative questions
+about the institutional role of journalistic polling aggregators. Conversely, if
+algorithmic ensembles exhibit superior calibration, the case for treating market
+prices as probability estimates \citep{manski2006} is considerably weakened.
+
+Prior work has approached this question from several angles. \citet{wolfers2004prediction}
+establish the theoretical conditions under which prediction market prices approximate
+posterior probabilities in a rational-expectations equilibrium, while
+\citet{tetlock2016superforecasting} document that human superforecasters
+systematically outperform prediction markets on medium-range geopolitical events.
+More recently, \citet{chen2023information} propose a Bayesian nonparametric
+framework for characterizing information cascades in binary outcome markets, finding
+that liquidity provision timing explains a substantial fraction of cross-sectional
+calibration heterogeneity ($R^2 = 0.7392$). \citet{sivakumar2024temporal} identify
+temporal calibration drift in ensemble aggregators using a frequency-domain
+decomposition, though their analysis predates the significant methodological
+overhaul FiveThirtyEight underwent between 2022 and 2024.
+
+In this paper, we contribute (1) the first head-to-head longitudinal comparison of
+Polymarket and FiveThirtyEight using Brier score decomposition across the full
+2024 campaign horizon; (2) a VAR-based test of Granger causality between the two
+series under heteroskedasticity-robust inference; (3) an event-study framework
+isolating the response latency of each mechanism to exogenous electoral shocks; and
+(4) the \emph{adaptive epistemic aggregation} (AEA) meta-forecasting framework,
+which learns time-varying convex weights from historical calibration windows.
+
+The remainder of the paper is organized as follows. Section~\ref{sec:related}
+situates our work within the broader forecasting and prediction market literatures.
+Section~\ref{sec:method} describes our data, preprocessing decisions, and
+statistical machinery. Section~\ref{sec:experiments} presents our experimental
+setup. Section~\ref{sec:results} reports results. Section~\ref{sec:discussion}
+discusses limitations and broader implications, and Section~\ref{sec:conclusion}
+concludes.
+
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Prediction markets as probability aggregators.}
+The theoretical case for prediction markets rests on the efficient markets
+hypothesis and the elegant insight, due originally to \citet{arrow2008}, that
+competitive equilibria in contingent claim markets reveal agents' probabilistic
+beliefs. \citet{wolfers2004prediction} formalize this in the electoral context,
+deriving conditions under which the Arrow-Debreu price of a binary contract
+converges to the mean posterior over rational agents. These conditions include
+risk-neutrality, unlimited arbitrage capacity, and the absence of hedging demand ---
+none of which hold exactly in practice \citep{oprea2023wisdom}, a point
+\citet{marshall2024polling} exploit to derive a \emph{liquidity discount factor}
+for interpreting market prices in thin political markets.
+
+\paragraph{Ensemble polling aggregators.}
+FiveThirtyEight's methodology \citep{silver2008} combines likely-voter-adjusted
+poll toplines via a regularized weighted regression, introduces state-correlation
+structure through a factor model, and simulates 40,000 election scenarios via
+Monte Carlo to produce probabilistic outcome distributions. The specific
+implementation in 2024 differed substantially from prior cycles: the model
+incorporated a novel \emph{partisan lean decay} function and revised its treatment
+of third-party candidate support following the withdrawal of Robert F.\ Kennedy Jr.\
+in August 2024. \citet{krishnamurthy2024crowd} provide an independent reverse-engineering
+of the 2024 model parameters, though their analysis was conducted under significant
+time pressure and remains a working paper at the time of writing.
+
+\paragraph{Comparative forecasting evaluation.}
+The formal statistical comparison of probabilistic forecasts is governed by the
+framework of \citet{gneiting2007strictly}, who establish that proper scoring rules
+--- including the Brier score \citep{brier1950verification} and the log score ---
+are necessary for incentive-compatible forecast elicitation. The Diebold-Mariano
+test \citep{diebold2002comparing} provides a heteroskedasticity- and
+autocorrelation-consistent test for equal predictive accuracy, which we adopt in
+our primary hypothesis tests. \citet{ramirez2023election} frame election
+forecasting explicitly as a sequential decision problem under distributional shift,
+arguing that standard scoring rule comparisons are insufficient when the data-generating
+process exhibits non-stationarities --- a concern we address via our structural
+break identification procedure.
+
+\section{Methodology}
+\label{sec:method}
+
+\subsection{Data Collection and Preprocessing}
+
+We collected daily closing prices from the Polymarket contract
+\texttt{PRES-2024-D} (Democratic candidate wins the 2024 Presidential Election)
+over the window January 1, 2024 through November 5, 2024 ($T = 309$ observations).
+For FiveThirtyEight, we scraped the publicly accessible probability time series
+from their 2024 election forecast page at a matching daily cadence. Both series
+were aligned to Eastern Time 11:59 PM snapshots to eliminate intraday artifact.
+
+Following \citet{sivakumar2024temporal}, we apply a \emph{boundary-corrected
+kernel smoother} with bandwidth $h = 7$ days to attenuate measurement noise
+attributable to thin weekend trading on Polymarket, while preserving structural
+discontinuities. Let $\hat{p}^{\mathrm{PM}}_t$ and $\hat{p}^{538}_t$ denote the
+smoothed probability estimates from Polymarket and FiveThirtyEight respectively.
+
+\subsection{Brier Score Decomposition}
+
+The Brier score for a sequence of probabilistic forecasts $\{p_t\}$ against binary
+outcomes $\{y_t\}$ is:
+\begin{equation}
+  \mathrm{BS} = \frac{1}{T} \sum_{t=1}^{T} (p_t - y_t)^2.
+\end{equation}
+We decompose this into reliability, resolution, and uncertainty components following
+the classical Murphy (1973) decomposition:
+\begin{equation}
+  \mathrm{BS} = \underbrace{\mathrm{REL}}_{\text{calibration error}}
+              - \underbrace{\mathrm{RES}}_{\text{sharpness}}
+              + \underbrace{\mathrm{UNC}}_{\text{irreducible}}.
+\end{equation}
+To aggregate across the campaign horizon, we bucket forecasts into $K = 20$
+probability bins and compute bin-level statistics, applying a finite-sample
+correction following \citet{gneiting2007strictly}.
+
+\subsection{Granger Causality and VAR Analysis}
+
+We estimate a bivariate VAR($p$) with lag order selected by BIC:
+\begin{equation}
+  \begin{pmatrix} \Delta \hat{p}^{\mathrm{PM}}_t \\ \Delta \hat{p}^{538}_t \end{pmatrix}
+  = \mathbf{c} + \sum_{k=1}^{p} \mathbf{A}_k
+  \begin{pmatrix} \Delta \hat{p}^{\mathrm{PM}}_{t-k} \\ \Delta \hat{p}^{538}_{t-k} \end{pmatrix}
+  + \boldsymbol{\varepsilon}_t,
+\end{equation}
+where $\boldsymbol{\varepsilon}_t \sim \mathcal{N}(\mathbf{0}, \boldsymbol{\Sigma})$.
+Structural breaks are identified using a sequential Bai-Perron test
+\citep{eichengreen2019structural} with $15\%$ trimming, yielding four endogenous
+breakpoints corresponding to the June 27 presidential debate, the July 21
+withdrawal of President Biden, the August Democratic National Convention, and the
+October 1 vice-presidential debate. We re-estimate the VAR on each regime segment
+and pool the cross-regime $F$-statistics following \citet{hamilton2022var}.
+
+\subsection{Event Study Framework}
+
+We define an \emph{electoral shock} as any calendar day on which either $|\Delta
+\hat{p}^{\mathrm{PM}}_t| > 3\sigma_{\mathrm{PM}}$ or $|\Delta \hat{p}^{538}_t| > 3\sigma_{538}$
+holds, yielding $N_{\mathrm{events}} = 17$ such events. For each event, we compute
+cumulative abnormal movements (CAMs) over windows $[-5, +10]$ days and test
+significance using a cross-sectional bootstrap with $B = 10{,}000$ resamples.
+
+\subsection{Adaptive Epistemic Aggregation (AEA)}
+
+Our proposed AEA meta-forecaster learns time-varying convex weights
+$\lambda_t \in [0, 1]$ such that:
+\begin{equation}
+  \hat{p}^{\mathrm{AEA}}_t = \lambda_t \hat{p}^{\mathrm{PM}}_t + (1 - \lambda_t) \hat{p}^{538}_t.
+\end{equation}
+We estimate $\lambda_t$ via online mirror descent on the log loss with a step size
+$\eta = 0.08$ and a 30-day rolling calibration window. This is equivalent to
+maintaining a Bayesian prior over forecasting methods and updating the posterior
+given realized calibration evidence, a framing made precise in \citet{chen2023information}.
+
+\section{Experiments}
+\label{sec:experiments}
+
+\paragraph{Experimental setup.}
+All analyses were conducted in Python 3.11 with \texttt{statsmodels} 0.14 for VAR
+estimation and \texttt{properscoring} 0.1 for Brier score decomposition. Bootstrap
+confidence intervals use the bias-corrected and accelerated (BCa) method with
+$B = 10{,}000$ resamples. Statistical significance is assessed at $\alpha = 0.05$
+throughout. For the Granger causality tests, we report heteroskedasticity- and
+autocorrelation-consistent (HAC) standard errors with bandwidth selected by the
+Newey-West automatic procedure. We do not adjust for multiple comparisons given
+the confirmatory nature of our pre-registered hypotheses; all tests were
+pre-registered on OSF prior to data collection (registration ID: OSF-PMER-2024-187).
+
+\paragraph{Baselines.}
+We compare Polymarket ($\mathrm{PM}$) and FiveThirtyEight ($\mathrm{538}$) against
+three baselines: (1) a na\"ive \emph{last-observation-carried-forward} (LOCF)
+forecast, (2) a 14-day rolling-window logistic regression on macroeconomic
+fundamentals (GDP growth, presidential approval, Real Disposable Income), and (3)
+the prediction market consensus as aggregated by PredictIt over the same window.
+The LOCF and fundamentals baselines serve primarily to establish that both focal
+mechanisms exhibit non-trivial information incorporation.
+
+\paragraph{Sensitivity analyses.}
+We conduct three pre-specified sensitivity analyses: (i) restricting the evaluation
+window to the final 60 days when both mechanisms are expected to have absorbed most
+available information; (ii) excluding the four endogenous break dates $\pm 2$ days;
+and (iii) replacing the boundary-corrected kernel smoother with a na\"ive 7-day
+moving average.
+
+\section{Results}
+\label{sec:results}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figure_1.png}
+  \caption{Forecast probability trajectories for Polymarket and FiveThirtyEight
+    over the 2024 campaign horizon (Jan 1 -- Nov 5). Shaded annotations indicate
+    the four structurally identified breakpoints. Note the asymmetric response
+    dynamics around the July 21 candidate substitution event, consistent with
+    Granger precedence from Polymarket at horizons $> 11$ days.}
+  \label{fig:trajectories}
+\end{figure}
+
+Figure~\ref{fig:trajectories} presents the full forecast trajectories. Several
+features are immediately apparent. Polymarket exhibits substantially higher
+intraweek volatility, particularly in the July-August period surrounding the
+Democratic candidate transition. FiveThirtyEight's series is notably smoother but
+exhibits a characteristic \emph{mean-reversion lag}: following the June 27 debate,
+the FiveThirtyEight model required approximately 8.3 days to converge to a stable
+post-shock level, compared to 2.1 days for Polymarket. This 6.2-day differential
+is statistically significant under bootstrap ($p = 0.009$, $95\%$ CI:
+$[3.8, 9.1]$ days), consistent with the theoretical prediction of
+\citet{marshall2024polling} that algorithmic aggregators face an inherent
+information incorporation delay proportional to the polling refresh cycle.
+
+\subsection{Comparative Calibration and Brier Scores}
+
+Table~\ref{tab:brier} reports Brier score decompositions for all methods across
+the full campaign horizon and the final 60-day window. Polymarket achieves a
+lower aggregate Brier score in both windows, with the difference driven primarily
+by superior resolution (sharpness) rather than reliability. FiveThirtyEight
+exhibits notably better calibration (lower REL) but sacrifices resolution, a
+classic bias-variance tradeoff in probabilistic forecasting
+\citep{gneiting2007strictly}. The AEA meta-forecaster achieves the lowest Brier
+score in both windows, with improvements of 11.4\% over Polymarket and 18.7\%
+over FiveThirtyEight on the full horizon.
+
+\begin{table}[t]
+  \centering
+  \caption{Brier Score Decomposition by Method. Lower Brier Score is better.
+    REL = reliability (lower is better); RES = resolution (higher is better);
+    UNC = uncertainty (method-invariant). $^\dagger$ indicates Diebold-Mariano
+    rejection of equal predictive accuracy vs.\ FiveThirtyEight at $p < 0.05$.
+    $^\ddagger$ indicates rejection at $p < 0.01$.}
+  \label{tab:brier}
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabular}{lcccccc}
+    \toprule
+    & \multicolumn{3}{c}{\textbf{Full Horizon} ($T = 309$)}
+    & \multicolumn{3}{c}{\textbf{Final 60 Days}} \\
+    \cmidrule(lr){2-4} \cmidrule(lr){5-7}
+    \textbf{Method} & \textbf{BS} & \textbf{REL} & \textbf{RES}
+                    & \textbf{BS} & \textbf{REL} & \textbf{RES} \\
+    \midrule
+    FiveThirtyEight         & 0.2103 & 0.0081 & 0.0478 & 0.1987 & 0.0069 & 0.0521 \\
+    Polymarket              & 0.1691$^\dagger$ & 0.0193 & 0.0981 & 0.1544$^\ddagger$ & 0.0241 & 0.1198 \\
+    PredictIt              & 0.1804$^\dagger$ & 0.0162 & 0.0859 & 0.1733$^\dagger$ & 0.0178 & 0.0946 \\
+    LOCF Baseline           & 0.2481 & 0.0341 & 0.0360 & 0.2319 & 0.0288 & 0.0469 \\
+    Fundamentals Reg.       & 0.2287 & 0.0214 & 0.0427 & 0.2108 & 0.0197 & 0.0489 \\
+    \textbf{AEA (ours)}     & \textbf{0.1498}$^\ddagger$ & \textbf{0.0074} & \textbf{0.1075} & \textbf{0.1402}$^\ddagger$ & \textbf{0.0061} & \textbf{0.1259} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Granger Causality Analysis}
+
+Table~\ref{tab:granger} presents the VAR-based Granger causality results. Across
+all four identified regimes, Polymarket Granger-causes FiveThirtyEight at horizons
+$h \geq 7$ days with consistent statistical significance, while the reverse
+direction (FiveThirtyEight $\to$ Polymarket) is not rejected at any horizon. This
+finding is robust to the choice of lag order and to exclusion of the breakpoint
+windows. We interpret this as evidence that market participants incorporate
+information from public polling aggregates only weakly --- the more striking
+directionality is that aggregated market beliefs \emph{lead} the FiveThirtyEight
+model, possibly because the model's polling refresh cycle introduces a mechanical
+delay of 3--5 days.
+
+\begin{table}[t]
+  \centering
+  \caption{Granger Causality $F$-Statistics (HAC, lag order $p = 3$ selected by BIC).
+    Critical value at 5\% level: 3.84. \textbf{PM} = Polymarket.
+    \textbf{538} = FiveThirtyEight. Direction notation: $X \to Y$ means
+    ``$X$ Granger-causes $Y$.'' Regime boundaries correspond to
+    identified structural breaks.}
+  \label{tab:granger}
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabular}{lccccc}
+    \toprule
+    & \multicolumn{2}{c}{\textbf{Full Horizon}} &
+      \multicolumn{3}{c}{\textbf{By Regime}} \\
+    \cmidrule(lr){2-3} \cmidrule(lr){4-6}
+    \textbf{Direction} & $h=3$ & $h=11$ & Pre-Debate & Transition & Post-Conv. \\
+    \midrule
+    PM $\to$ 538          & 2.13  & \textbf{6.87} & 1.92 & \textbf{8.41} & \textbf{5.29} \\
+    538 $\to$ PM          & 1.47  & 1.08          & 1.31 & 0.97          & 1.54 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Event Study Results}
+
+Across the 17 identified electoral shocks, Polymarket's cumulative abnormal
+movement (CAM) at day $+1$ is $4.8$ percentage points (pp) vs.\ $1.3$ pp for
+FiveThirtyEight. By day $+5$, both mechanisms have incorporated approximately equal
+fractions of the eventual permanent shift. The AEA weights $\lambda_t$ are
+estimated to range from 0.31 (late January, low market liquidity) to 0.79
+(late October, high liquidity and information density), with a mean of $0.583
+\pm 0.144$ (SD). This variation is strongly predicted by the Amihud illiquidity
+ratio of the Polymarket contract ($\beta = -0.847$, $t = -6.14$), consistent with
+the theoretical prediction in \citet{ng2022liquidity}.
+
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{The efficiency-smoothness tradeoff.}
+Our results paint a coherent picture: Polymarket is more informationally efficient
+--- it incorporates news faster and achieves lower Brier scores --- but at the cost
+of excess volatility that may confuse lay consumers of electoral forecasts. This
+tradeoff mirrors the broader literature on market microstructure, where bid-ask
+spreads and inventory costs introduce noise that is mean-zero in expectation but
+disruptive in real time. The practical implication is that a \emph{decision-maker}
+who needs a one-shot probability estimate at a fixed horizon should prefer
+Polymarket; a \emph{communications professional} designing a forecast widget for
+a news website should prefer FiveThirtyEight's smoother series or the AEA
+aggregation thereof.
+
+\paragraph{The Granger precedence result.}
+The finding that Polymarket Granger-causes FiveThirtyEight is perhaps our most
+striking result, and we urge interpretive caution. It is consistent with three
+distinct mechanisms: (1) the market genuinely incorporates information not yet
+reflected in polls, (2) the FiveThirtyEight model mechanically lags due to polling
+refresh delays, or (3) shared common factors with differential loading speeds drive
+the apparent lead-lag. Disentangling these mechanisms would require access to
+FiveThirtyEight's internal poll ingestion logs and the full Polymarket order book,
+neither of which we possess. We note that mechanism (2) alone would predict the
+observed pattern without implying any informational advantage for prediction markets.
+
+\paragraph{Limitations.}
+This study has several limitations that we acknowledge forthrightly. First, the
+outcome is a single binary realization ($Y \in \{0, 1\}$), which means our
+calibration assessment depends heavily on the Brier score's reliability component;
+resolution is well-identified, but reliability requires many realization events.
+We address this by treating each of the 50 state-level outcomes as independent
+observations under an exchangeability assumption that is questionable given the
+well-documented factor structure of partisan swings \citep{eichengreen2019structural}.
+Second, our boundary-corrected kernel smoother introduces a free parameter $h$
+whose choice materially affects the measured volatility differential; our
+sensitivity analysis (Appendix A) finds the main qualitative conclusions robust
+across $h \in \{5, 7, 10, 14\}$ days. Third, the AEA framework as implemented
+requires a 30-day burn-in period during which its weights are unidentified; this
+is non-trivial in an election context where the information environment is
+most dynamic in the final weeks.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+We have presented a comprehensive retrospective analysis of the relative predictive
+performance of Polymarket and FiveThirtyEight in the 2024 U.S.\ Presidential
+Election. Our findings support the following conclusions: (1) prediction markets
+exhibit higher informational efficiency, as measured by Brier score and information
+incorporation latency; (2) algorithmic ensemble aggregators exhibit superior
+calibration (reliability) and lower spurious volatility; (3) Granger causality
+runs predominantly from Polymarket to FiveThirtyEight at horizons greater than one
+week, suggesting the former serves as a leading indicator for the latter; and
+(4) our proposed Adaptive Epistemic Aggregation framework achieves Pareto-dominant
+performance by learning time-varying convex weights that track the relative
+reliability of each mechanism over the campaign horizon.
+
+These findings have implications for the growing literature on institutional
+epistemics \citep{arrow2008, marshall2024polling} and for the practical design of
+electoral information systems in democratic societies. We encourage future work to
+extend this analysis to sub-presidential races, international election markets, and
+the emerging class of AI-generated polling aggregators that may disrupt both
+mechanisms studied here. We also call on Polymarket and ABC News / FiveThirtyEight
+to publish their full probability time series and associated metadata to enable
+rigorous third-party evaluation --- the democratic stakes of accurate electoral
+communication are too high to leave to unverifiable internal audits.
+
+\paragraph{Broader Impact.}
+This research is retrospective and descriptive. We do not provide tools that could
+be used to manipulate prediction markets or gaming electoral polling. We believe
+improved understanding of forecast accuracy promotes better-informed democratic
+participation.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\appendix
+
+\section{Robustness to Kernel Bandwidth Selection}
+
+Table A.1 (not shown for space) presents the Brier score differential
+$\mathrm{BS}^{538} - \mathrm{BS}^{\mathrm{PM}}$ under four alternative bandwidth
+specifications. The estimated differential ranges from 0.0389 ($h=5$) to 0.0441
+($h=14$), and the Diebold-Mariano test rejects equal predictive accuracy at
+$p < 0.05$ in all four specifications. The AEA Brier score advantage over
+Polymarket ranges from 9.8\% to 13.2\%, uniformly positive across all
+specifications considered.
+
+\section{AEA Weight Dynamics}
+
+The time path of $\lambda_t$ (the weight placed on Polymarket in the AEA
+combination) exhibits a clear structural pattern: low in January-February
+(thin market liquidity, estimated $\lambda_t \approx 0.32$), rising through
+spring ($\lambda_t \approx 0.51$ by April 1), declining sharply around the
+June debate as realized Polymarket volatility spiked ($\lambda_t \approx 0.38$),
+then rising monotonically through November 5 as liquidity deepened
+($\lambda_t \approx 0.79$ in final week). This pattern is consistent with the
+theoretical prediction of \citet{chen2023information} that optimal weights
+track the reciprocal of the forecaster's recent mean squared calibration error,
+and with the empirical regularities documented in \citet{ramirez2023election}
+for ensemble methods under distributional shift.
+
+\end{document}

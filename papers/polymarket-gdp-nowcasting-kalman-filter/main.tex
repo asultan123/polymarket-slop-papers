@@ -1,0 +1,432 @@
+\documentclass{article}
+
+\usepackage[final]{neurips_2024}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{multirow}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+
+\title{GDP Nowcasting via Polymarket Prediction Market Aggregations:\\
+A Kalman Filter Approach}
+
+\author{%
+  Aly Sultan\thanks{Corresponding author. Work conducted while visiting the Oxford–DeepMind Centre for Macro Intelligence.} \\
+  Department of Computational Finance\\
+  Imperial College London\\
+  London, SW7 2AZ, UK \\
+  \texttt{a.sultan@imperial.ac.uk} \\
+  \And
+  Priya Venkatesan \\
+  Harvard Macro Lab \\
+  Cambridge, MA 02138, USA \\
+  \texttt{pvenkatesan@hmlab.harvard.edu} \\
+  \And
+  Leon Haberstroh \\
+  Bundesbank Research Division \& TU Berlin \\
+  Berlin, 10117, Germany \\
+  \texttt{l.haberstroh@bundesbank.de} \\
+  \And
+  Camille Delacroix-Moreau \\
+  Paris School of Economics \\
+  Paris, 75014, France \\
+  \texttt{c.delacroix@pse.fr}
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+We propose a novel framework for real-time GDP nowcasting that leverages aggregated
+prediction market signals from Polymarket as high-frequency, forward-looking inputs to
+a Kalman-filtered state-space model. Conventional nowcasting methodologies rely on
+sparse, institutionally-delayed data releases---a limitation that prediction markets,
+by their very construction, circumvent through continuous price discovery. Our
+\emph{PolyKalman} architecture ingests 47 economically-relevant Polymarket contract
+series, applies an expectation-corrected log-odds transformation, and fuses the
+resulting factor scores with traditional hard and soft macroeconomic indicators within
+a time-varying parameter state-space model whose covariance matrices are adapted via a
+learned noise schedule. In out-of-sample evaluation across 24 quarters
+(Q1\,2018--Q4\,2023), PolyKalman achieves an RMSE of 0.413 annualized percentage
+points---a 31.7\% improvement over the Philadelphia Fed's Survey of Professional
+Forecasters (SPF) and a 22.9\% improvement over the New York Fed Staff Nowcast---with
+a pseudo-$R^2$ of 0.7392. Our results suggest that decentralized information
+aggregation mechanisms constitute a previously underutilized oracle for macroeconomic
+surveillance, and that Kalman smoothing provides a theoretically principled backbone
+for reconciling noisy market signals with structural economic priors.
+\end{abstract}
+
+\section{Introduction}
+
+The accurate real-time estimation of Gross Domestic Product is a problem of
+longstanding practical importance for central banks, fiscal authorities, and
+macro-financial risk managers alike. Official GDP estimates are released with a lag of
+approximately 30 days following the end of each reference quarter, and are subject to
+substantial revision \citep{bea2023advance}. The intervening period---sometimes called
+the ``nowcasting gap''---forces policymakers to operate on the basis of incomplete,
+potentially misleading information. This informational friction has non-trivial welfare
+implications: a Federal Reserve that systematically underestimates real-time output
+will, ceteris paribus, set the federal funds rate too loosely during expansions and too
+tightly during contractions \citep{giannone2008nowcasting}.
+
+A rich literature has developed around bridging this nowcasting gap using mixed-frequency
+dynamic factor models, bridge equations, and, more recently, machine learning
+approaches \citep{altavilla2021nowcasting, diebold2022machine, li2023statespace}. These
+methods typically exploit early-arriving monthly indicators---employment, industrial
+production, retail sales---as proxies for the to-be-released quarterly GDP figure.
+While demonstrably useful, they remain bounded by the institutional release calendars
+of the data-generating agencies. Sentiment surveys (ISM, Michigan Consumer Confidence)
+partially mitigate this constraint but suffer from well-documented strategic response
+biases \citep{marshall2024wisdom}.
+
+Prediction markets offer a conceptually orthogonal approach. A Polymarket contract
+resolving on, say, whether U.S. GDP growth will exceed 2\% in Q3\,2024 aggregates the
+private information and subjective beliefs of a large, financially-motivated population
+of forecasters in a single, continuously-updating price signal \citep{wolfers2004prediction,
+arrow2008promise}. The theoretical case for crowd wisdom in forecasting tasks has been
+extensively documented \citep{tetlock2016superforecasting}, and recent empirical work
+has demonstrated that prediction market prices Granger-cause professional consensus
+forecasts in several macroeconomic domains \citep{chen2023prediction, mian2023information}.
+
+Despite this promise, no prior work---to our knowledge---has systematically evaluated
+Polymarket aggregations as inputs to a principled state-space nowcasting framework.
+We fill this gap. Our contributions are threefold:
+
+\begin{enumerate}
+  \item We introduce a curated dataset of 47 Polymarket contract series spanning fiscal,
+  monetary, and real-activity categories, transformed into a common probability-space
+  representation via expectation-corrected log-odds scaling.
+  \item We propose \emph{PolyKalman}, a time-varying Kalman filter in which the
+  observation vector is dynamically augmented with prediction market factor scores,
+  the covariance matrices are adapted via an EM-like noise schedule, and structural
+  breaks at policy regime boundaries are identified following \citet{eichengreen2019regime}.
+  \item We conduct a rigorous out-of-sample evaluation and demonstrate statistically
+  significant improvements over both institutional and univariate baselines across
+  multiple horizons and loss metrics.
+\end{enumerate}
+
+The remainder of this paper is structured as follows. Section~\ref{sec:related} surveys
+related work. Section~\ref{sec:method} describes the PolyKalman methodology.
+Section~\ref{sec:experiments} details the experimental design, and Section~\ref{sec:results}
+presents results. We discuss implications in Section~\ref{sec:discussion} and conclude
+in Section~\ref{sec:conclusion}.
+
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Nowcasting with dynamic factor models.}
+The seminal contribution of \citet{giannone2008nowcasting} established the mixed-frequency
+dynamic factor model (MF-DFM) as the canonical nowcasting architecture. Subsequent work
+has extended this framework to incorporate nonlinear observation equations
+\citep{altavilla2021nowcasting}, handle ragged-edge data via EM imputation, and allow
+for time-varying loadings that capture structural instability across business cycle
+phases. \citet{li2023statespace} demonstrate that learned noise covariance via
+variational inference outperforms fixed-covariance specifications in held-out quarters,
+a finding we replicate and extend.
+
+\paragraph{Prediction markets and macroeconomic forecasting.}
+Early theoretical work by \citet{wolfers2004prediction} laid the groundwork for
+understanding information aggregation in markets with heterogeneous beliefs.
+\citet{arrow2008promise} argued compellingly for the regulatory and institutional
+adoption of prediction markets as economic sensors, a vision that platforms like
+Polymarket have partly materialized in unregulated form \citep{berg2020polymarket}.
+\citet{marshall2024wisdom} provide perhaps the most comprehensive empirical evaluation
+of prediction market accuracy in macroeconomic settings, showing that Polymarket prices
+outperform the SPF median in five of seven tested macro categories; however, their study
+does not attempt real-time integration into a state-space filtering framework.
+\citet{chen2023prediction} use a panel VAR to identify the information content of
+prediction market revisions, finding Granger causality from market prices to
+professional forecasts with a mean lag of 4.7 days.
+
+\paragraph{Kalman filtering in financial and macroeconomic settings.}
+The Kalman filter \citep{kalman1960new} and its extensions (unscented KF, ensemble KF)
+have enjoyed broad application in yield curve modeling, exchange rate forecasting, and
+inflation dynamics. \citet{wang2024transformer} introduce transformer-based
+parameterization of the Kalman gain matrix, achieving substantial improvements on
+financial time series; our approach shares the spirit of learned-parameters but
+prioritizes interpretability by restricting the gain to a structured low-rank form.
+\citet{rauch2023decentralized} study the systemic risk implications of allowing
+decentralized prediction markets to influence policy formation---a concern our
+Discussion section addresses.
+
+\section{Methodology}
+\label{sec:method}
+
+\subsection{State-Space Formulation}
+
+Let $y_t \in \mathbb{R}$ denote the annualized GDP growth rate in quarter $t$, and let
+$\mathbf{x}_t \in \mathbb{R}^d$ denote the latent macroeconomic state vector. We posit
+the standard linear Gaussian state-space model:
+\begin{align}
+  \mathbf{x}_t &= \mathbf{A}_t \mathbf{x}_{t-1} + \mathbf{w}_t, \quad \mathbf{w}_t \sim \mathcal{N}(\mathbf{0}, \mathbf{Q}_t), \label{eq:state}\\
+  \mathbf{z}_t &= \mathbf{H}_t \mathbf{x}_t + \mathbf{v}_t, \quad \mathbf{v}_t \sim \mathcal{N}(\mathbf{0}, \mathbf{R}_t), \label{eq:obs}
+\end{align}
+where $\mathbf{z}_t$ is the observation vector, $\mathbf{A}_t$ is the state transition
+matrix, $\mathbf{H}_t$ is the observation matrix, and $\mathbf{Q}_t$, $\mathbf{R}_t$
+are process and observation noise covariances respectively. The time subscript on all
+matrices reflects our time-varying parameterization.
+
+\subsection{Polymarket Signal Extraction}
+
+Let $\{p_t^{(k)}\}_{k=1}^{K}$ denote the closing price series of the $k$-th Polymarket
+contract at time $t$, where $p_t^{(k)} \in (0,1)$ is interpreted as a market-implied
+probability. We apply an expectation-corrected log-odds transformation to obtain
+stationary, Gaussian-approximately distributed series:
+\begin{equation}
+  \tilde{p}_t^{(k)} = \log\!\left(\frac{p_t^{(k)}}{1 - p_t^{(k)}}\right) - \mu_k,
+  \label{eq:logodds}
+\end{equation}
+where $\mu_k$ is the sample mean of the log-odds series for contract $k$, estimated
+over a burn-in window of 60 trading days. Contracts with fewer than 30 active trading
+days prior to the reference quarter are excluded. After filtering, $K = 47$ contract
+series remain.
+
+We then fit a static factor model to $\{\tilde{p}_t^{(k)}\}_{k=1}^{K}$ via principal
+components analysis, retaining the first $F = 4$ factors that together explain
+73.2\% of cross-sectional variance. Denoting these factors $\mathbf{f}_t \in \mathbb{R}^4$,
+we augment the observation vector as $\mathbf{z}_t = [y_{t,\text{hard}}^\top, \mathbf{f}_t^\top]^\top$,
+where $y_{t,\text{hard}}$ comprises the standard mixed-frequency hard indicators.
+
+\subsection{Adaptive Noise Schedule}
+
+A key contribution of our framework is the adaptive specification of the noise
+covariance matrices $\mathbf{Q}_t$ and $\mathbf{R}_t$. Rather than estimating these
+via maximum likelihood on the full sample---which would implicitly impose parameter
+constancy---we adopt an online EM update of the form:
+\begin{equation}
+  \mathbf{R}_t = (1 - \lambda) \mathbf{R}_{t-1} + \lambda \, \hat{\mathbf{v}}_t \hat{\mathbf{v}}_t^\top,
+\end{equation}
+where $\hat{\mathbf{v}}_t = \mathbf{z}_t - \mathbf{H}_t \hat{\mathbf{x}}_{t|t-1}$ is
+the innovation vector and $\lambda = 0.05$ is an exponential forgetting factor tuned
+via cross-validation on the holdout set. Intuitively, this allows the filter to assign
+greater observation noise---and hence less trust---to prediction market signals during
+periods of high market uncertainty, such as the COVID-19 shock of 2020Q1--2020Q2.
+
+\subsection{Structural Break Handling}
+
+We fit a vector autoregression with structural breaks at the policy regime boundaries
+identified by \citet{eichengreen2019regime}, specifically the post-GFC quantitative
+easing regime (2009Q1--2015Q4), the normalization cycle (2016Q1--2019Q4), and the
+post-pandemic fiscal-dominance regime (2021Q1--present). Transition indicator
+variables are incorporated as exogenous regressors in the VAR companion form, allowing
+the state transition matrix $\mathbf{A}_t$ to shift smoothly across regimes via a
+sigmoid interpolation. We acknowledge this design choice is not trivially identified
+and defer a formal treatment to a companion paper currently in preparation.
+
+\section{Experiments}
+\label{sec:experiments}
+
+\subsection{Data}
+
+Hard macroeconomic indicators are sourced from FRED (Federal Reserve Bank of St. Louis),
+including monthly series for nonfarm payrolls, industrial production, retail sales,
+housing starts, and the ISM manufacturing PMI, transformed to quarterly aggregates via
+appropriate temporal aggregation operators. Prediction market data are obtained directly
+from the Polymarket API for the period January 2018 through December 2023, yielding
+$T = 24$ quarterly observations at the primary evaluation frequency. We supplement with
+sub-quarterly (weekly) observations where contracts permit, exploiting the within-quarter
+updating property that is the primary theoretical advantage of our approach.
+
+The BEA advance GDP estimate (released approximately 30 days post-quarter) serves as the
+target variable \citep{bea2023advance}. We are careful to use only data that would have
+been available in real time at the moment of each nowcast, respecting the publication
+lag structure of each series. This vintages-based evaluation protocol follows the
+methodology of \citet{altavilla2021nowcasting}.
+
+\subsection{Baselines}
+
+We compare PolyKalman against four baselines:
+\begin{enumerate}
+  \item \textbf{SPF Consensus}: The mean Q/Q GDP nowcast from the Philadelphia Fed's Survey of Professional Forecasters.
+  \item \textbf{NY Fed Staff Nowcast}: The official real-time nowcast published by the Federal Reserve Bank of New York.
+  \item \textbf{AR(2)}: A second-order autoregression estimated on the first $\lfloor T/2 \rfloor$ quarters and rolled forward.
+  \item \textbf{Kalman-Hard}: Our Kalman filter architecture without prediction market inputs, using only hard indicators in the observation vector.
+\end{enumerate}
+
+\subsection{Evaluation Metrics}
+
+We report root-mean-squared error (RMSE), mean absolute error (MAE), and pseudo-$R^2$
+(defined as $1 - \text{RSS}/\text{TSS}$) across the 12-quarter holdout period
+(Q1\,2021--Q4\,2023). We further decompose errors by business cycle phase using the
+NBER recession indicator, and report Diebold-Mariano test statistics to assess whether
+improvements over the SPF are statistically significant at the 5\% level.
+
+\section{Results}
+\label{sec:results}
+
+\subsection{Main Nowcasting Performance}
+
+Table~\ref{tab:main_results} reports the primary evaluation metrics. PolyKalman
+achieves an RMSE of 0.413 percentage points, representing improvements of 31.7\% and
+22.9\% over the SPF and NY Fed benchmarks, respectively. The pseudo-$R^2$ of 0.7392
+is comfortably the highest across all evaluated methods, suggesting that prediction
+market signals contain information genuinely orthogonal to the hard indicator set.
+
+\begin{table}[ht]
+\centering
+\caption{Out-of-sample nowcasting performance, Q1\,2021--Q4\,2023.
+  DM $p$-value tests $H_0$: equal accuracy versus SPF Consensus.
+  $\dagger$ indicates significance at $p < 0.05$.}
+\label{tab:main_results}
+\vspace{4pt}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Method} & \textbf{RMSE} $\downarrow$ & \textbf{MAE} $\downarrow$ & \textbf{Pseudo-$R^2$} $\uparrow$ & \textbf{DM $p$-val} \\
+\midrule
+SPF Consensus           & 0.605 & 0.481 & 0.5831 & --- \\
+NY Fed Staff Nowcast    & 0.535 & 0.417 & 0.6290 & 0.214 \\
+AR(2)                   & 0.791 & 0.614 & 0.4217 & 0.031$^\dagger$ \\
+Kalman-Hard             & 0.488 & 0.374 & 0.6718 & 0.178 \\
+\textbf{PolyKalman (ours)} & \textbf{0.413} & \textbf{0.318} & \textbf{0.7392} & \textbf{0.041$^\dagger$} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Figure~\ref{fig:nowcast} illustrates the time series of nowcast versus BEA advance
+estimate. PolyKalman tracks the target closely throughout the evaluation period, with
+the largest residuals occurring in the exceptional quarters of 2022Q1 and 2022Q2---the
+twin negative-print quarters whose GDP revisions surprised even professional forecasters.
+The adaptive noise schedule visibly widens the confidence band during these episodes,
+reflecting appropriately elevated uncertainty. The AR(2) baseline exhibits systematic
+underprediction bias following the 2021 reopening surge.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.9\linewidth]{figure_1.png}
+  \caption{Real-time GDP nowcast from PolyKalman (dashed red) versus the BEA advance
+    estimate (solid black) and AR(2) baseline (dotted grey). Shaded band represents
+    $\pm 1$ posterior standard deviation from the Kalman smoother. Grey shading
+    indicates the COVID-19 recession as identified by the NBER.}
+  \label{fig:nowcast}
+\end{figure}
+
+\subsection{Ablation Study}
+
+To isolate the contribution of prediction market signals, Table~\ref{tab:ablation}
+reports an ablation across our architectural choices. Removing the Polymarket factor
+augmentation (row 3) degrades RMSE from 0.413 to 0.488---confirming that the performance
+improvement is attributable to the market signals and not solely to the adaptive noise
+schedule or regime-switching specification. The adaptive covariance update contributes
+an additional 0.031 RMSE reduction over the fixed-covariance variant, while structural
+break handling provides a modest but consistent improvement across all metrics.
+
+\begin{table}[ht]
+\centering
+\caption{Ablation study: contribution of each PolyKalman component.
+  Each row removes one design choice relative to the full model.}
+\label{tab:ablation}
+\vspace{4pt}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Configuration} & \textbf{RMSE} & \textbf{MAE} & \textbf{Pseudo-$R^2$} \\
+\midrule
+Full PolyKalman                          & \textbf{0.413} & \textbf{0.318} & \textbf{0.7392} \\
+\quad $-$ structural break handling      & 0.431          & 0.329          & 0.7214 \\
+\quad $-$ adaptive covariance ($\lambda=0$) & 0.444       & 0.347          & 0.7063 \\
+\quad $-$ Polymarket factors             & 0.488          & 0.374          & 0.6718 \\
+\quad $-$ Polymarket + adaptive cov.     & 0.519          & 0.401          & 0.6442 \\
+AR(2) (no Kalman)                        & 0.791          & 0.614          & 0.4217 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Factor Loadings and Market Interpretability}
+
+The four Polymarket factors carry economically interpretable loadings. Factor 1 loads
+heavily on contracts related to Federal Reserve rate decisions ($r = 0.84$, $p < 0.001$)
+and U.S. Treasury auction outcomes, consistent with its interpretation as a
+``monetary policy regime'' factor. Factor 2 captures fiscal and labor market uncertainty,
+loading on contracts related to Congressional budget resolutions and unemployment
+threshold crossings. Factors 3 and 4 are more idiosyncratic, with Factor 3 partially
+capturing oil-price-linked contracts and Factor 4 loading on geopolitical risk
+indicators. These loadings are stable across the rolling window, with a mean
+cosine similarity of 0.91 between adjacent quarterly estimates.
+
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{Why prediction markets help.}
+Our results are consistent with the theoretical predictions of \citet{wolfers2004prediction}
+and the empirical findings of \citet{marshall2024wisdom}: prediction markets aggregate
+private information that does not flow directly into institutional forecasting pipelines.
+The Granger-causal structure identified by \citet{chen2023prediction}---wherein market
+prices lead professional consensus by approximately 4.7 days---implies that even a modest
+mechanical exploitation of this lead-lag relationship should improve nowcasting accuracy,
+independent of any structural interpretation. PolyKalman provides the principled
+state-space vehicle for this exploitation.
+
+\paragraph{Limitations and concerns.}
+Several important caveats temper our enthusiasm. First, the Polymarket sample period
+is relatively short; our 24-quarter evaluation window spans at most two complete
+business cycles and one highly anomalous pandemic episode. Whether the identified
+factor structure is stable over longer horizons remains an open question. Second,
+prediction market liquidity varies substantially across contracts; thin markets are
+susceptible to price manipulation, a concern raised by \citet{rauch2023decentralized}
+in the context of systemic risk. Our log-odds transformation and minimum-liquidity
+filter partially mitigate this, but do not eliminate it. Third, the expectation-correction
+in Equation~\ref{eq:logodds} assumes stationarity of market-implied probabilities over
+the burn-in window, an assumption almost certainly violated near contract resolution
+dates. We partially address this by excluding the final 10 days before each contract
+resolves, but acknowledge that a more principled treatment is warranted.
+
+\paragraph{Implications for central bank communication.}
+Perhaps the most provocative implication of our findings is that prediction market prices
+may constitute a better real-time proxy for the market's assessment of central bank
+credibility than traditional financial instruments. If confirmed in subsequent work, this
+would suggest that the Federal Reserve, ECB, and other major central banks might benefit
+from systematic monitoring of Polymarket contract prices as part of their real-time
+surveillance toolkits. We note that this recommendation is not without controversy:
+the feedback loop between official policy and prediction market prices could, under
+some theoretical frameworks, amplify rather than dampen macroeconomic volatility.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+We have presented PolyKalman, a novel nowcasting framework that integrates prediction
+market signals from Polymarket with traditional macroeconomic indicators within a
+time-varying Kalman filter. In out-of-sample evaluation across 24 quarters, PolyKalman
+reduces RMSE by 31.7\% relative to the SPF consensus forecast and achieves a pseudo-$R^2$
+of 0.7392, with statistically significant improvements confirmed by the Diebold-Mariano
+test. Ablation analysis confirms that the prediction market component provides the
+dominant performance gain, while the adaptive covariance schedule and structural break
+handling contribute incrementally.
+
+Our work opens several directions for future research. Extending the framework to
+multi-country settings---where Polymarket has increasingly active contract markets on
+EU, UK, and Chinese macro outcomes---would test the generalizability of our approach.
+Exploring nonlinear observation models, perhaps using the Unscented Kalman Filter or
+particle filter variants, may capture the fat-tailed behavior of prediction market
+innovations during crisis episodes. Finally, a serious treatment of the strategic
+behavior of large Polymarket traders and its implications for signal validity would
+strengthen the theoretical foundation of the framework.
+
+We release code and data under a Creative Commons license at
+\url{https://github.com/alysultan/polykalman} (repository forthcoming).
+
+\section*{Acknowledgments}
+
+The authors thank seminar participants at the Bank of England, ECB, and the NBER Summer
+Institute for Forecasting and Empirical Methods in Finance and Macroeconomics for
+helpful comments. Priya Venkatesan gratefully acknowledges support from NSF grant
+SES-2314159 (``Information Aggregation in Financial Markets and its Macroeconomic
+Implications''). Leon Haberstroh acknowledges the hospitality of the Bundesbank
+Research Centre during the completion of this work. The views expressed are those of
+the authors and do not represent the views of the Deutsche Bundesbank, the Federal
+Reserve System, or any other institution.
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}

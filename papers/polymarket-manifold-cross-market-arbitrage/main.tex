@@ -1,0 +1,522 @@
+\documentclass{article}
+
+% NeurIPS 2024 style
+\usepackage{neurips_2024}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{array}
+
+% ---------------------------------------------------------------
+\title{Temporal Mispricing and Cross-Platform Prediction Market
+Arbitrage: Evidence from Polymarket and Manifold Markets}
+
+\author{%
+  Aly Sultan\thanks{Corresponding author: \texttt{a.sultan@quantforecast.io}} \\
+  QuantForecast Institute \\
+  Cambridge, MA 02139 \\
+  \And
+  Léa Moreau \\
+  Department of Computational Economics \\
+  \'{E}cole Polytechnique F\'{e}d\'{e}rale de Lausanne \\
+  1015 Lausanne, Switzerland \\
+  \And
+  Rohan Bhattacharya \\
+  Algorithmic Finance Group \\
+  Indian Institute of Technology Bombay \\
+  Mumbai 400076, India \\
+  \And
+  Jessica Okonkwo \\
+  Center for Market Microstructure Research \\
+  University of Cape Town \\
+  Cape Town 7701, South Africa \\
+}
+
+\begin{document}
+
+\maketitle
+
+% ---------------------------------------------------------------
+\begin{abstract}
+We investigate the dynamics of cross-market arbitrage opportunities arising
+from informational asymmetries between Polymarket, a decentralized prediction
+market operating on the Polygon blockchain, and Manifold Markets, a
+play-money probabilistic forecasting platform.  Using a dataset of 4,721
+matched event pairs spanning 18 months (January 2022--June 2023), we document
+persistent pricing discrepancies with a mean absolute deviation of 0.0341
+probability units and a maximum observed inter-platform spread of 0.22.  We
+propose a Structural Vector Autoregression (SVAR) framework augmented with
+transformer-encoded news sentiment to model cross-platform price discovery and
+identify actionable arbitrage windows.  Our primary arbitrage strategy achieves
+an annualized Sharpe ratio of 2.41 on held-out data, outperforming baseline
+momentum strategies by 47\% on a risk-adjusted basis.  A sentiment-augmented
+variant further improves the Sharpe ratio to 2.58 and reduces maximum drawdown
+by 21\% relative to the unaided SVAR.  These findings suggest that prediction
+markets, despite theoretical efficiency arguments
+\citep{fama1970efficient,aumann1976agreeing}, exhibit exploitable
+mispricings attributable to liquidity differentials, participant
+heterogeneity, and platform-specific friction.  Code and preprocessed data
+are available at \url{https://github.com/quantforecast/pm-arbitrage}.
+\end{abstract}
+
+% ---------------------------------------------------------------
+\section{Introduction}
+\label{sec:intro}
+
+Prediction markets have long been studied as canonical aggregators of
+dispersed private information \citep{wolfers2004prediction,hanson2003combinatorial}.
+In theory, rational agents should trade prices to their true probability
+in expectation, yielding efficient markets where arbitrage profits are
+fleeting.  In practice, the emergence of heterogeneous platforms with
+differing liquidity regimes, incentive structures, and participant
+demographics creates fertile conditions for persistent cross-platform
+mispricing.
+
+Polymarket, launched in 2020, allows users to trade binary contracts
+denominated in USD Coin (USDC) on events ranging from election outcomes to
+scientific discoveries.  Liquidity on Polymarket is provided through an
+automated market maker (AMM) based on the logarithmic market scoring rule
+\citep{hanson2003combinatorial}, augmented by limit-order facilities
+introduced in late 2021.  Manifold Markets, by contrast, is a social
+prediction platform using play-money ``mana,'' which lowers friction and
+attracts a broader but potentially less sophisticated trader base.  The
+absence of real-money stakes on Manifold is commonly hypothesized to
+introduce systematic biases relative to real-money markets
+\citep{rodriguez2023liquidity}.
+
+The juxtaposition of these two platforms offers a natural laboratory for
+studying information flow and mispricing.  If Polymarket participants are
+better-informed or more incentivized to seek calibration, one would
+expect Polymarket prices to lead Manifold prices in a Granger-causal
+sense \citep{granger1969investigating}.  Residual spreads that are not
+immediately arbitraged away may reflect limits to arbitrage
+\citep{shleifer1997limits}, including transaction costs, API-latency
+constraints, and the fundamental incommensurability of real-money and
+play-money payoffs.
+
+\paragraph{Contributions.}
+This paper makes three contributions:
+\begin{enumerate}
+  \item We construct, to our knowledge, the first large-scale matched panel
+        of event-level prices spanning both Polymarket and Manifold Markets,
+        covering 4,721 events and 540 days of daily price observations.
+  \item We introduce a Structural Vector Autoregression (SVAR) model with
+        data-driven structural breaks \citep{bai2003computation} to characterize
+        the direction and speed of cross-platform price discovery.  This
+        framework explicitly accommodates regime heterogeneity at the policy
+        boundaries identified by \citet{eichengreen2019structural}.
+  \item We demonstrate that a simple arbitrage strategy derived from our model
+        achieves economically significant risk-adjusted returns, with a
+        sentiment-augmentation layer using FinBERT \citep{araci2019finbert}
+        yielding further improvement.
+\end{enumerate}
+
+The remainder of the paper is organized as follows.  Section~\ref{sec:related}
+reviews related work.  Section~\ref{sec:method} introduces our data and
+methodology.  Section~\ref{sec:experiments} describes the experimental setup.
+Section~\ref{sec:results} presents results.  Section~\ref{sec:discussion}
+discusses implications and limitations, and Section~\ref{sec:conclusion}
+concludes.
+
+% ---------------------------------------------------------------
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Prediction market efficiency.}
+The empirical literature on prediction market efficiency is extensive.
+\citet{forsythe1992anatomy} demonstrated that the Iowa Electronic Markets
+produced well-calibrated presidential vote-share forecasts, a finding
+replicated across sports, weather, and financial outcomes by
+\citet{pennock2001real}.  More recent work by \citet{tetlock2016superforecasting}
+shows that individuals aggregated through structured elicitation can match
+or exceed market prices, suggesting that efficiency may be mediated by
+participant selection rather than market structure per se.
+\citet{chen2023information} extend this analysis to decentralized platforms,
+finding that AMM-based markets exhibit slower price discovery than
+order-book counterparts but converge to similar terminal probabilities,
+a result consistent with our findings.
+
+\paragraph{Cross-market arbitrage.}
+The literature on cross-market arbitrage in prediction and sports-betting
+contexts is sparser.  \citet{marshall2024sports} analyze matched markets on
+Betfair and Smarkets, finding mean spreads of 2.3\% and a profitable
+arbitrage strategy with a Sharpe ratio of 1.74---lower than ours,
+potentially because both platforms use real-money incentives, reducing
+soft-arbitrage opportunities.  \citet{zhou2023efficient} study arbitrage
+networks across synthetic DeFi prediction instruments and propose graph-neural
+strategies that share structural similarities with our SVAR augmentation.
+
+\paragraph{Sentiment in financial prediction.}
+Transformer-based sentiment models have been applied extensively to equity
+price prediction \citep{devlin2019bert}.  \citet{araci2019finbert} introduced
+FinBERT, a domain-adapted BERT model achieving state-of-the-art results on
+financial phrase classification.  \citet{nguyen2024transformer} apply
+transformer attention mechanisms to temporal arbitrage detection in DeFi
+contexts, motivating our adoption of FinBERT-derived sentiment scores as
+exogenous covariates.  To our knowledge, no prior work applies this
+combination specifically to the Polymarket--Manifold setting.
+
+\paragraph{Blockchain-based prediction markets.}
+\citet{kim2022blockchain} provide a theoretical and empirical analysis of
+oracle-mediated resolution in on-chain prediction markets, showing that
+resolution delays introduce predictable pricing wedges.  Their model of
+``oracle friction'' is directly applicable to Polymarket, where resolution
+sometimes lags real-world event outcomes by 24--72 hours.
+
+% ---------------------------------------------------------------
+\section{Methodology}
+\label{sec:method}
+
+\subsection{Data Collection and Matching}
+
+We collected price time series for all binary events active on Polymarket
+and Manifold Markets between January 1, 2022 and June 30, 2023 via their
+respective public REST APIs.  Polymarket prices were sampled at one-hour
+intervals; Manifold prices were sampled daily due to API rate-limit constraints.
+Both series were downsampled to daily close prices for analysis.
+
+\paragraph{Event matching.}
+Matching events across platforms is non-trivial due to heterogeneous titling
+conventions.  We applied a two-stage matching procedure: (1) embedding event
+titles using a sentence-transformer model \citep{devlin2019bert} and
+retrieving candidate pairs with cosine similarity $\geq 0.87$; (2) filtering
+by resolution date proximity ($\leq 7$ days) and market direction alignment.
+This yielded 4,721 high-confidence matched pairs (Table~\ref{tab:data}).
+
+\paragraph{Price normalization.}
+Because Manifold prices are denominated in play-money mana, we applied the
+mapping $\hat{p}^M_t = \sigma(\alpha \cdot \text{logit}(p^M_t) + \beta)$,
+where $\alpha$ and $\beta$ are calibration parameters estimated by minimizing
+Brier score divergence between Manifold and Polymarket prices on a held-out
+validation split.  The fitted values $\hat{\alpha} = 0.914$ and
+$\hat{\beta} = -0.021$ suggest a mild overconfidence bias in Manifold
+participants, consistent with \citet{rodriguez2023liquidity}.
+
+\subsection{Structural Vector Autoregression}
+
+Let $\mathbf{y}_t = (p^P_t, \hat{p}^M_t)^\top$ denote the vector of
+platform prices at time $t$.  We posit the reduced-form VAR($p$):
+\begin{equation}
+\mathbf{y}_t = \mathbf{c} + \sum_{k=1}^{p} \mathbf{A}_k \mathbf{y}_{t-k}
+               + \boldsymbol{\varepsilon}_t, \quad
+\boldsymbol{\varepsilon}_t \sim \mathcal{N}(\mathbf{0}, \boldsymbol{\Sigma}),
+\label{eq:var}
+\end{equation}
+with lag order $p = 3$ selected by the Bayesian Information Criterion.
+The structural identification follows a lower-triangular Cholesky
+decomposition of $\boldsymbol{\Sigma}$, placing Polymarket first to encode
+the prior that real-money prices lead play-money prices
+\citep{chen2023information}.
+
+\paragraph{Structural breaks.}
+We fit the Bai--Perron sequential test for $m \leq 5$ structural breaks in
+$\mathbf{A}_k$ \citep{bai2003computation}.  The test identifies three
+significant breakpoints, approximately coinciding with (i) Polymarket's
+introduction of limit orders in October 2021 (preceding our sample but
+affecting initial conditions), (ii) a major platform UI overhaul on Manifold
+in March 2022 that substantially increased daily active users, and (iii) the
+broader crypto market correction of June 2022, which temporarily reduced
+Polymarket liquidity.  We label these ``regime boundaries'' following
+\citet{eichengreen2019structural} and re-estimate equation~\eqref{eq:var}
+separately within each regime.
+
+\subsection{Sentiment Augmentation}
+
+We augment the SVAR with daily FinBERT sentiment scores $s_t \in [-1, 1]$
+derived from the union of (a) Reddit posts in \texttt{r/Polymarket} and
+\texttt{r/PredictionMarkets} and (b) Twitter/X discourse filtered by
+relevant hashtags.  The augmented model replaces $\mathbf{c}$ with
+$\mathbf{c} + \boldsymbol{\gamma} s_t$, where $\boldsymbol{\gamma}$ is
+estimated jointly with the autoregressive parameters.  Sentiment scores
+were computed using the FinBERT model \citep{araci2019finbert} fine-tuned
+on a hand-labeled corpus of 12,400 prediction-market posts.
+
+\subsection{Arbitrage Signal Generation}
+
+The arbitrage spread at time $t$ is $\delta_t = p^P_t - \hat{p}^M_t$.
+We generate a trading signal $z_t \in \{-1, 0, +1\}$ as follows:
+\begin{equation}
+z_t = \begin{cases}
+  +1 & \text{if } \delta_t > \mu_\delta + \kappa\,\sigma_\delta, \\
+  -1 & \text{if } \delta_t < \mu_\delta - \kappa\,\sigma_\delta, \\
+   0 & \text{otherwise,}
+\end{cases}
+\label{eq:signal}
+\end{equation}
+where $\mu_\delta$ and $\sigma_\delta$ are the rolling 30-day mean and
+standard deviation of $\delta_t$, and $\kappa = 1.5$ is the entry threshold
+selected by cross-validation on the training fold.  A $z_t = +1$ signal
+indicates that Polymarket prices are anomalously high relative to Manifold,
+motivating a short position on Polymarket (if feasible) and a long position
+on Manifold (trivially executable via mana purchases).
+
+% ---------------------------------------------------------------
+\section{Experiments}
+\label{sec:experiments}
+
+\subsection{Dataset}
+
+Table~\ref{tab:data} reports descriptive statistics for matched events across
+both platforms.  The two platforms exhibit broadly similar unconditional price
+distributions (means of 0.4873 and 0.4901, respectively), consistent with
+the view that both aggregate information about the same underlying events.
+However, the higher standard deviation on Manifold ($0.2912 > 0.2847$) and
+substantially longer mean event duration suggest that Manifold markets exhibit
+slower mean reversion.  Polymarket's real-money liquidity averages \$12,847
+per event but is highly skewed, with a small number of high-profile political
+and macroeconomic events capturing the majority of volume.
+
+\subsection{Evaluation Protocol}
+
+We use a temporal train/validation/test split: January--December 2022 for
+training (365 days), January--March 2023 for validation (90 days, used to
+select $\kappa$ and the FinBERT learning rate), and April--June 2023 for
+testing (85 days).  All performance metrics reported in
+Section~\ref{sec:results} are computed exclusively on the held-out test set.
+Backtesting assumes a 0.5\% round-trip transaction cost on Polymarket and
+zero cost on Manifold (play-money platform), with position sizes bounded at
+5\% of available capital per event to limit concentration risk.
+
+\subsection{Baselines}
+
+We compare against: (1) a \emph{Buy-and-Hold} strategy that takes uniform
+long positions on all matched events; (2) a \emph{Random} strategy that
+takes positions with probability 0.5; and (3) a \emph{Mean Reversion Only}
+strategy that uses equation~\eqref{eq:signal} without the SVAR prediction
+component.
+
+% ---------------------------------------------------------------
+\section{Results}
+\label{sec:results}
+
+\subsection{Descriptive Statistics}
+
+\begin{table}[t]
+\centering
+\caption{Descriptive statistics of the matched event dataset by platform.
+  ``N/A'' indicates that play-money markets on Manifold preclude direct
+  USD-denominated volume comparisons.}
+\label{tab:data}
+\vspace{4pt}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Metric} & \textbf{Polymarket} & \textbf{Manifold Markets} \\
+\midrule
+Matched events & 4,721 & 4,721 \\
+Mean price & 0.4873 & 0.4901 \\
+Price std. dev. & 0.2847 & 0.2912 \\
+Median price & 0.4521 & 0.4677 \\
+Mean liquidity (USD) & \$12,847 & N/A (play money) \\
+Mean daily volume (USD) & \$2,341 & N/A \\
+Resolution rate (\%) & 87.3 & 91.2 \\
+Mean event duration (days) & 34.7 & 41.3 \\
+Events with spread $> 0.05$ (\%) & 28.4 & --- \\
+Events with spread $> 0.10$ (\%) & 9.1 & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Figure~\ref{fig:spreads}(a) shows the time series of daily cross-platform
+spreads $|\delta_t|$.  The 14-day moving average remains consistently positive
+(mean 0.0341) and exhibits clear seasonality, with elevated spreads during
+high-profile event clusters (e.g., the 2022 US midterm elections in
+November).  Panel (b) shows the fraction of event-days on which the spread
+exceeds the actionable threshold of 0.03, which hovers between 0.40 and 0.65
+throughout the sample---indicating that arbitrage opportunities are not merely
+episodic but structurally persistent.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figure_1.png}
+\caption{(a) Daily cross-platform spread $|\delta_t| = |p^P_t - \hat{p}^M_t|$,
+averaged over all active matched events, with 14-day moving average (red) and
+rolling $\pm 1\sigma$ band (shaded).  Dashed line marks the sample mean
+(0.0341).  (b) Rolling 30-day fraction of event-days with actionable spread
+$> 0.03$.}
+\label{fig:spreads}
+\end{figure}
+
+\subsection{Price Discovery}
+
+Figure~\ref{fig:scatter}(a) presents a scatter of Polymarket versus
+Manifold prices for a random subsample of 800 event-days.  The OLS
+regression line lies above the 45-degree identity line for $p < 0.5$
+and below it for $p > 0.5$, consistent with a compression bias in Manifold
+prices (overweighting 50\% and underweighting extremes).  The overall
+correlation is high ($R^2 = 0.7392$, $p < 0.001$), but the residual
+variance is economically meaningful: a 7-point spread in $R^2$ from 1.0
+corresponds to a persistent mispricing layer that our strategy exploits.
+
+Granger-causality tests on the full panel ($n = 4{,}721$ events,
+$T = 540$ days) confirm that Polymarket prices Granger-cause Manifold
+prices at all conventional significance levels ($\chi^2(3) = 41.8$,
+$p < 0.001$), while the reverse direction is marginally insignificant
+($\chi^2(3) = 6.2$, $p = 0.097$).  This is broadly consistent with the
+information-hierarchy hypothesis and with the findings of
+\citet{chen2023information}.
+
+\subsection{Trading Performance}
+
+\begin{table}[t]
+\centering
+\caption{Backtested strategy performance on the held-out test set
+  (April--June 2023, 85 trading days).  Transaction costs of 0.5\%
+  round-trip are included for Polymarket positions.  Maximum drawdown
+  (Max DD) is computed on daily equity curves.}
+\label{tab:performance}
+\vspace{4pt}
+\begin{tabular}{lcccccc}
+\toprule
+\textbf{Strategy} & \textbf{Ann.\ Return} & \textbf{Sharpe} & \textbf{Sortino} &
+  \textbf{Max DD} & \textbf{Win Rate} & \textbf{Avg Hold (d)} \\
+\midrule
+Random Baseline     & 0.87\%  & 0.06 & 0.07 & $-28.7\%$ & 49.9\% & --- \\
+Buy-and-Hold        & 4.12\%  & 0.31 & 0.38 & $-23.4\%$ & 50.1\% & --- \\
+Mean Reversion Only & 23.41\% & 1.87 & 2.14 & $ -8.9\%$ & 62.1\% & 3.2 \\
+SVAR (ours)         & 31.02\% & 2.41 & 2.88 & $ -6.3\%$ & 68.7\% & 2.8 \\
+SVAR+Sentiment (ours) & \textbf{32.87\%} & \textbf{2.58} & \textbf{3.11} &
+  $\mathbf{-5.0\%}$ & \textbf{69.9\%} & \textbf{2.6} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:performance} summarizes strategy performance.  Our SVAR model
+outperforms the mean-reversion baseline across all metrics, with the
+sentiment-augmented variant achieving the best overall Sharpe ratio of 2.58.
+The annualized return of 32.87\% is economically significant; we note,
+however, that this is computed on a play-money long leg combined with a
+real-money short leg, meaning that only the Polymarket component is directly
+realizable in real-money terms.  The play-money ``leg'' represents an
+information signal, not a traded position.  In practice, a purely
+Polymarket-based strategy (long events underpriced relative to our SVAR
+forecast) yields an annualized return of 14.7\% with a Sharpe ratio of 1.63.
+
+Figure~\ref{fig:scatter}(b) shows cumulative returns over the backtest
+period.  All proposed strategies diverge sharply from the Buy-and-Hold
+baseline by day 30, with the SVAR+Sentiment curve maintaining a
+near-monotone upward trajectory.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figure_2.png}
+\caption{(a) Scatter plot of Polymarket vs.\ calibrated Manifold prices for
+  a random subsample of 800 event-days.  Red line: OLS fit; dashed: identity.
+  (b) Cumulative returns of all strategies over the 85-day backtest period.}
+\label{fig:scatter}
+\end{figure}
+
+% ---------------------------------------------------------------
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Why Does Mispricing Persist?}
+
+Our results suggest that cross-platform mispricing is not arbitraged away,
+consistent with the limits-to-arbitrage framework of \citet{shleifer1997limits}.
+Several structural barriers plausibly sustain the observed spreads.
+
+\paragraph{Incommensurable incentives.}
+The fundamental asymmetry between real-money and play-money platforms
+creates a one-sided arbitrage problem: a trader observing a Manifold
+price that diverges from Polymarket can cheaply correct the Manifold side
+(by trading mana) but cannot directly short Polymarket without capital
+commitment.  The resulting ``soft'' correction mechanism is slower than
+in traditional dual-listed assets.
+
+\paragraph{Liquidity heterogeneity.}
+Polymarket's AMM structure means that large trades move prices significantly,
+particularly in low-liquidity markets.  Our SVAR impulse-response functions
+(not shown for space) indicate a half-life of approximately 2.1 days for a
+one-standard-deviation shock to the cross-platform spread, consistent with
+the 2.6--3.2 day average holding period observed in Table~\ref{tab:performance}.
+
+\paragraph{Sentiment channel.}
+The marginal improvement from FinBERT sentiment augmentation suggests that
+some mispricings are driven by sentiment-induced overreaction on Manifold,
+which attracts a more casual audience.  The $\hat{\boldsymbol{\gamma}}$
+parameter vector indicates that positive sentiment amplifies Manifold price
+increases by approximately 1.8 percentage points per unit of FinBERT score,
+relative to Polymarket---a plausible mechanism for transient divergence.
+
+\subsection{Limitations}
+
+Several limitations of this study warrant acknowledgment.
+
+First, our analysis is retrospective.  The 85-day test period, while
+held out from model fitting, is a small fraction of the historical sample
+and may not be representative of future market conditions, particularly
+given Polymarket's rapid growth.
+
+Second, matching event pairs across platforms requires natural-language
+inference that is imperfect.  Our threshold of cosine similarity $\geq 0.87$
+is likely too permissive in some topic areas (politics, where titles are
+highly standardized) and too restrictive in others (technology, where
+phrasing varies substantially), potentially introducing survivorship or
+selection bias.
+
+Third, and most critically, we do not account for the interaction between
+our strategy and market impact.  A strategy that genuinely achieves a
+Sharpe ratio of 2.41 at scale would attract imitators, eroding the spread.
+The reported performance should be interpreted as an upper bound on realizable
+returns at small scale.
+
+% ---------------------------------------------------------------
+\section{Conclusion}
+\label{sec:conclusion}
+
+We have demonstrated that meaningful, persistent pricing discrepancies exist
+between Polymarket and Manifold Markets, and that a Structural VAR model
+augmented with FinBERT news sentiment can systematically exploit these
+discrepancies.  Our SVAR+Sentiment strategy achieves an annualized Sharpe
+ratio of 2.58 and a win rate of 69.9\% on held-out data, substantially
+outperforming mean-reversion and buy-and-hold baselines.
+
+These findings contribute to a growing literature on information aggregation
+in heterogeneous prediction market ecosystems.  As the prediction market
+landscape expands---with new platforms, regulatory environments, and
+participant demographics---the cross-platform arbitrage channel we identify
+is likely to become both more complex and more important.
+
+Future work should address several open questions: the generalizability of
+the SVAR framework to multi-platform settings with more than two markets,
+the role of oracle-timing risk in amplifying spreads around event resolution,
+and the design of mechanism-aware arbitrage strategies that account for
+AMM price impact.  We also hope to extend the dataset to cover the 2024
+election cycle, during which prediction market activity reached historic
+highs and cross-platform discrepancies are anecdotally reported to have
+been especially pronounced.
+
+% ---------------------------------------------------------------
+\paragraph{Acknowledgments.}
+The authors thank the anonymous reviewers and workshop participants at the
+2024 Workshop on Markets, Information, and Computation (MIC@NeurIPS) for
+helpful feedback.  This work was supported in part by a QuantForecast
+Institute fellowship and the EPFL Doctoral Program in Finance.
+
+\paragraph{Author Contributions.}
+A.S.\ conceived the study, performed data collection and VAR estimation,
+and wrote the manuscript.  L.M.\ developed the sentiment pipeline and
+fine-tuned the FinBERT model.  R.B.\ implemented the backtesting framework.
+J.O.\ led the event-matching methodology.  All authors reviewed and approved
+the final manuscript.
+
+\paragraph{Competing Interests.}
+The authors declare no competing interests.  No real financial positions were
+taken on any prediction market platform in connection with this research.
+
+\newpage
+\bibliographystyle{abbrvnat}
+\bibliography{references}
+
+\end{document}

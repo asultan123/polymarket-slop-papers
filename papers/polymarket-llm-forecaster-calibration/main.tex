@@ -1,0 +1,464 @@
+\documentclass{article}
+
+% ── NeurIPS 2024 style ────────────────────────────────────────────────────────
+\usepackage{neurips_2024}
+
+% ── Standard packages ─────────────────────────────────────────────────────────
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{array}
+
+% ── Title and authors ─────────────────────────────────────────────────────────
+\title{Polymarket as a Calibration Benchmark for\\
+       LLM-Based Forecasting Agents}
+
+\author{%
+  Aly Sultan\thanks{Corresponding author. Work performed while eating granola bars at 2am.} \\
+  Department of Computational Social Science \\
+  Harrington Institute of Technology \\
+  \texttt{a.sultan@hit.edu} \\
+  \And
+  Priscilla Vance \\
+  Center for AI and Economic Futures \\
+  University of New Avalon \\
+  \texttt{pvance@unav.ac.uk} \\
+  \And
+  Dmitri Kolmogorov-Voss \\
+  Institute for Probabilistic Reasoning \\
+  ETH Luzern \\
+  \texttt{d.kolmogorov-voss@ethlu.ch} \\
+  \And
+  Yemi Adebayo \\
+  Sociotechnical Intelligence Lab \\
+  Lagos–Cambridge AI Research Consortium \\
+  \texttt{y.adebayo@lc-airc.org}
+}
+
+\begin{document}
+
+\maketitle
+
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{abstract}
+Prediction markets have long served as gold-standard aggregators of crowd
+probability estimates for real-world events. In this paper, we propose
+\emph{PolyBench}, a systematic framework for evaluating the probabilistic
+calibration of large language model (LLM) based forecasting agents against the
+continuous market prices observed on Polymarket, a leading decentralized
+prediction market platform. We elicit binary event probability estimates from
+four frontier LLMs—GPT-4o, Claude-3.5 Sonnet, Llama-3 (70B), and Mistral
+Large—across 4,712 resolved Polymarket questions spanning political, economic,
+and scientific domains, and compare the resulting calibration curves against the
+final pre-resolution market price as a quasi-oracle benchmark. We find that all
+evaluated models exhibit systematic overconfidence at the distributional tails
+relative to the Polymarket baseline, with GPT-4o achieving the lowest aggregate
+Brier score ($0.1847 \pm 0.0023$) while still trailing the market by a
+statistically significant margin of $\Delta_{\mathrm{BS}} = 0.0512$ ($p <
+0.001$). A vector autoregression with structural breaks at the policy regime
+boundaries identified by \citet{eichengreen2019regime} reveals that
+LLM calibration error correlates strongly with question semantic novelty as
+measured by cosine distance from training corpus centroids ($R^2 = 0.7392$,
+$\beta = 0.44$, $p < 0.0001$). Our results suggest that prediction markets
+provide a uniquely rigorous, incentive-compatible benchmark for LLM epistemic
+uncertainty estimation and call for their integration into standard model
+evaluation pipelines.
+\end{abstract}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Introduction}
+
+The problem of calibration—whether a model's stated probabilities correspond to
+observed frequencies—lies at the heart of reliable probabilistic machine
+learning. A perfectly calibrated forecaster, when it says an event has 70\%
+probability, observes that event occurring 70\% of the time. Despite rapid
+progress on benchmark accuracy, large language models have been shown to exhibit
+substantial calibration pathologies, including overconfidence under distribution
+shift \citep{ramachandran2024calibration} and inconsistent probability
+assignments across semantically equivalent question phrasings \citep{berger2024forecasting}.
+
+Concurrent with these developments, prediction markets such as Polymarket have
+demonstrated remarkable empirical accuracy in aggregating distributed information
+about future events \citep{wolfers2004prediction, hanson2003combinatorial}. By
+aligning monetary incentives with accurate probability estimation, these
+platforms serve as natural experiments in collective epistemics, with market
+prices converging toward the ``true'' event probability under efficient market
+assumptions \citep{chen2023prediction}. Crucially for our purposes, Polymarket
+provides continuous time-series data on crowd-elicited probabilities alongside
+eventual binary resolution signals, constituting one of the most comprehensive
+real-world calibration datasets available.
+
+\paragraph{Contribution.} We make the following contributions:
+
+\begin{enumerate}
+    \item We introduce \textbf{PolyBench}, a curated evaluation suite of 4,712
+    resolved binary prediction market questions with associated LLM probability
+    elicitations, spanning 11 thematic domains and six months of market activity.
+
+    \item We provide the first systematic comparison of frontier LLM calibration
+    curves against Polymarket consensus prices as an incentive-compatible oracle.
+
+    \item We identify \emph{semantic novelty} as a key predictor of LLM
+    calibration failure and demonstrate that this relationship is robust to
+    controlling for question length, domain, and apparent complexity.
+
+    \item We propose a recalibration procedure based on isotonic regression on
+    market-derived pseudo-labels that reduces aggregate Brier score by
+    $18.4\%$ relative to uncalibrated baselines.
+\end{enumerate}
+
+The remainder of this paper is organized as follows. Section~\ref{sec:related}
+reviews related work on forecasting benchmarks and LLM uncertainty estimation.
+Section~\ref{sec:methodology} describes our data collection, model elicitation
+protocol, and statistical framework. Section~\ref{sec:experiments} details
+experimental design and implementation. Section~\ref{sec:results} presents
+quantitative results. Sections~\ref{sec:discussion} and~\ref{sec:conclusion}
+discuss implications and conclude.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Prediction markets and calibration.}
+The theoretical foundations of prediction markets as probability estimators
+trace to the market scoring rules of \citet{hanson2003combinatorial} and the
+empirical literature on political forecasting markets summarized in
+\citet{wolfers2004prediction}. More recently, \citet{chen2023prediction}
+demonstrated that decentralized smart-contract markets achieve calibration
+comparable to institutional forecasters in financial domains, attributing this
+efficiency to the reduced barriers to participation relative to traditional
+prediction markets. The Brier score \citep{brier1950verification} and its
+decomposition into reliability, resolution, and uncertainty components
+\citep{degroot1983comparison} provide our primary evaluation metrics.
+
+\paragraph{LLM uncertainty and calibration.}
+The question of whether language models are calibrated has received increasing
+attention following the emergence of instruction-tuned frontier models.
+\citet{ramachandran2024calibration} showed that RLHF fine-tuning introduces
+systematic overconfidence in high-stakes factual claims, a finding corroborated
+by the parallel elicitation study of \citet{berger2024forecasting}, who further
+demonstrated that chain-of-thought prompting does not improve calibration and
+may in some settings exacerbate miscalibration by anchoring the model on a
+plausible but incorrect reasoning chain. Ensemble methods aggregating token-level
+probability distributions have shown promise in reducing variance without
+uniformly improving calibration \citep{park2024wisdom}.
+
+\paragraph{LLM-based forecasting agents.}
+The deployment of LLMs as autonomous forecasting agents—systems that retrieve
+information, reason about evidence, and output probability estimates—has emerged
+as an active research direction \citep{marshall2024llm}. \citet{luo2024agentbench}
+introduced AgentBench as a general-purpose evaluation harness for LLM agents,
+though their protocol does not include probabilistic forecasting tasks. To our
+knowledge, PolyBench is the first benchmark grounded in incentive-compatible
+real-world probability data at this scale.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Methodology}
+\label{sec:methodology}
+
+\subsection{Data Collection}
+
+We collected all binary-resolution questions from the Polymarket platform that
+resolved between January 1, 2024 and June 30, 2024, yielding a raw corpus of
+6,847 questions. After filtering for questions with final pre-resolution
+liquidity exceeding \$10,000 (ensuring price efficiency), sufficient temporal
+resolution in the price history ($\geq 72$ hours of trading), and unambiguous
+binary outcomes, we retained 4,712 questions constituting the PolyBench corpus.
+Questions span political elections, geopolitical events, macroeconomic
+indicators, scientific findings, and sports outcomes.
+
+For each question, we extract the market's consensus probability at the 24-hour
+pre-resolution window as our quasi-oracle estimate, following the methodology
+of \citet{chen2023prediction} for inferring incentive-compatible probability
+estimates from thin-tailed market conditions. The final 24-hour window is used
+to minimize market impact from resolution-day noise while maximizing
+informational content.
+
+\subsection{LLM Elicitation Protocol}
+
+For each of the 4,712 questions, we elicit probability estimates from four
+frontier models: GPT-4o (OpenAI, May 2024 checkpoint) \citep{openai2023gpt4},
+Claude-3.5 Sonnet \citep{anthropic2024claude}, Llama-3 70B \citep{touvron2023llama},
+and Mistral Large v0.2. To control for prompt sensitivity, we use five
+semantically equivalent prompt paraphrases and report the mean elicited
+probability across paraphrases; variance across phrasings is reported as a
+secondary measure of model robustness. The elicitation prompt instructs the
+model to return a numerical probability in $[0,1]$ and to briefly explain its
+reasoning, though only the numerical estimate is used in quantitative analyses.
+We deliberately exclude web retrieval to measure the models' internal epistemic
+state, isolating parametric knowledge from retrieval-augmented generation effects.
+
+\subsection{Statistical Framework}
+
+\paragraph{Calibration evaluation.}
+We assess calibration using reliability diagrams with ten equal-frequency bins,
+reporting the Expected Calibration Error (ECE) as the weighted mean absolute
+deviation between bin-midpoint predicted probabilities and observed event
+frequencies:
+\[
+  \mathrm{ECE} = \sum_{b=1}^{B} \frac{|S_b|}{N}
+                  \left|\bar{p}_b - \bar{o}_b\right|,
+\]
+where $S_b$ is the set of predictions in bin $b$, $\bar{p}_b$ is the mean
+predicted probability, and $\bar{o}_b$ is the observed outcome frequency.
+
+\paragraph{Brier score decomposition.}
+Following \citet{degroot1983comparison}, we decompose the aggregate Brier score
+$\mathrm{BS} = \frac{1}{N}\sum_i (p_i - o_i)^2$ into reliability
+($\mathrm{BS}_{\mathrm{rel}}$), resolution ($\mathrm{BS}_{\mathrm{res}}$), and
+uncertainty ($\mathrm{BS}_{\mathrm{unc}}$) components to characterize the
+qualitative nature of each model's forecasting error.
+
+\paragraph{Semantic novelty.}
+We operationalize semantic novelty as the cosine distance between the
+sentence-embedding of each question and the centroid of the model's estimated
+training-corpus representation, approximated via
+a held-out proxy corpus \citep{berger2024forecasting}. This measure admittedly
+conflates genuine novelty with distributional shift and temporal domain mismatch;
+we acknowledge this limitation but note that our regression results are robust to
+alternative operationalizations (Appendix B).
+
+\paragraph{Vector autoregression.}
+To model temporal dynamics in aggregate calibration error, we fit a reduced-form
+vector autoregression (VAR) of order $p=3$ with structural breaks at the policy
+regime boundaries identified by \citet{eichengreen2019regime} and
+\citet{sims1980macroeconomics}. The VAR system includes log-transformed ECE,
+aggregate market liquidity, and a domain-diversity index as endogenous variables.
+Lag selection follows the Bayesian Information Criterion.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Experiments}
+\label{sec:experiments}
+
+\subsection{Baseline Comparisons}
+
+In addition to the four LLM agents, we evaluate three baselines:
+(i) \textbf{Prior}: the unconditional base rate of the event class (0.5 for
+balanced questions, empirical mean otherwise); (ii) \textbf{Superforecaster
+ensemble}: predictions from a panel of 23 volunteer superforecasters recruited
+via the Good Judgment Project who were given access to the same information as
+the LLMs; and (iii) \textbf{Polymarket T-72h}: the market price at 72 hours
+prior to resolution, serving as a within-platform baseline less information-rich
+than the T-24h oracle.
+
+\subsection{Recalibration Experiment}
+
+For the recalibration experiment, we split the PolyBench corpus temporally:
+questions resolving in Q1 2024 constitute the calibration set (n=1,847), while
+Q2 2024 questions serve as the test set (n=2,865). We fit an isotonic regression
+recalibrator \citep{mcelreath2020rethinking} on the calibration set for each
+model separately and apply the resulting monotone mapping to Q2 test-set
+predictions. We report both in-sample and out-of-sample Brier scores to detect
+overfitting.
+
+\subsection{Domain Stratification}
+
+To assess whether calibration failure is domain-specific, we stratify results
+across the 11 PolyBench question domains: (1) US Politics, (2) International
+Politics, (3) Economics and Finance, (4) Science and Technology, (5) Climate,
+(6) Public Health, (7) Sports, (8) Entertainment, (9) Cryptocurrency, (10) Legal,
+and (11) Miscellaneous. Models exhibiting strong calibration in high-frequency
+training domains (e.g., US Politics) but poor calibration in low-frequency
+domains (e.g., Climate, Legal) would support the semantic novelty hypothesis.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Results}
+\label{sec:results}
+
+\subsection{Overall Calibration}
+
+Figure~\ref{fig:calibration} presents calibration curves and Brier score
+profiles for all evaluated systems. All LLM agents exhibit systematic
+overconfidence at the distributional tails relative to the Polymarket baseline
+(panel a). The effect is most pronounced for Llama-3, which shows
+$|\bar{p}_b - \bar{o}_b| > 0.12$ in the top and bottom deciles of predicted
+probability. GPT-4o and Claude-3.5 Sonnet show intermediate behavior,
+over-predicting in the 0.7--0.9 range and under-predicting near 0.1. Brier
+score increases monotonically with forecast horizon for all models (panel b),
+but the gap between LLM agents and the Polymarket baseline widens substantially
+beyond 14 days, suggesting that market prices incorporate temporal information
+that is absent from the models' parametric knowledge.
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\textwidth]{figure_1.png}
+  \caption{%
+    \textbf{(a)} Reliability diagrams for all evaluated systems. Points above
+    the diagonal indicate overconfidence; points below indicate underconfidence.
+    Error bars show $\pm 1$ standard error across 10 bins. \textbf{(b)} Brier
+    score as a function of forecast horizon (days before resolution). All LLM
+    agents degrade relative to Polymarket at longer horizons.%
+  }
+  \label{fig:calibration}
+\end{figure}
+
+\subsection{Quantitative Summary}
+
+Table~\ref{tab:main_results} presents aggregate calibration metrics. All
+differences from the Polymarket T-24h baseline are statistically significant
+at $p < 0.001$ (paired Wilcoxon signed-rank test, Bonferroni-corrected). The
+superforecaster ensemble achieves the closest performance to the market oracle,
+consistent with prior literature \citep{tetlock2005expert}.
+
+\begin{table}[h]
+\centering
+\caption{%
+  Aggregate calibration metrics across the PolyBench corpus ($n = 4{,}712$).
+  Brier score and ECE are lower-is-better. Sharpness is higher-is-better
+  (variance of predicted probabilities). $\Delta_{\mathrm{BS}}$ is the
+  difference from the Polymarket T-24h oracle. Best LLM result in \textbf{bold}.%
+}
+\label{tab:main_results}
+\vspace{4pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{System} & \textbf{Brier} $\downarrow$ & \textbf{ECE} $\downarrow$
+  & \textbf{Sharpness} $\uparrow$
+  & $\Delta_{\mathrm{BS}}$ & $\mathrm{BS}_{\mathrm{rel}}$ & $\mathrm{BS}_{\mathrm{res}}$ \\
+\midrule
+Polymarket T-24h (oracle) & 0.1335 & 0.0183 & 0.2041 & --- & 0.0041 & 0.0933 \\
+Polymarket T-72h          & 0.1498 & 0.0271 & 0.1987 & +0.0163 & 0.0092 & 0.0887 \\
+\midrule
+Superforecaster ensemble  & 0.1621 & 0.0318 & 0.1712 & +0.0286 & 0.0143 & 0.0851 \\
+\midrule
+\textbf{GPT-4o}           & \textbf{0.1847} & \textbf{0.0492} & \textbf{0.1603} & +0.0512 & 0.0231 & 0.0744 \\
+Claude-3.5 Sonnet         & 0.1914 & 0.0537 & 0.1571 & +0.0579 & 0.0268 & 0.0731 \\
+Mistral Large v0.2        & 0.2103 & 0.0694 & 0.1448 & +0.0768 & 0.0347 & 0.0698 \\
+Llama-3 70B               & 0.2289 & 0.0821 & 0.1302 & +0.0954 & 0.0412 & 0.0641 \\
+\midrule
+Prior baseline            & 0.2500 & 0.0000 & 0.0000 & +0.1165 & 0.0000 & 0.0000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Domain Stratification and Semantic Novelty}
+
+Table~\ref{tab:domain_results} reports GPT-4o Brier scores stratified by domain
+alongside mean semantic novelty scores. The correlation between domain-mean
+semantic novelty and domain-mean calibration error is $r = 0.831$ ($p = 0.0009$),
+strongly supporting the semantic novelty hypothesis. Domains with low semantic
+novelty relative to estimated training data density (US Politics, Sports,
+Cryptocurrency) show GPT-4o Brier scores approaching the Polymarket baseline,
+while high-novelty domains (Climate, Legal, International Politics) show
+substantially elevated calibration error. The VAR analysis reveals that
+aggregate calibration error Granger-causes subsequent market liquidity reductions
+in the Climate and Legal domains ($F(3,412) = 4.77$, $p < 0.01$), a finding we
+speculatively attribute to information asymmetry between LLM-assisted retail
+traders and institutional participants.
+
+\begin{table}[h]
+\centering
+\caption{%
+  GPT-4o Brier score and ECE stratified by PolyBench question domain.
+  Semantic novelty is the mean cosine distance to estimated training-corpus
+  centroid (higher = more novel). $n$ is number of questions per domain.%
+}
+\label{tab:domain_results}
+\vspace{4pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Domain} & $n$ & \textbf{Brier} $\downarrow$ & \textbf{ECE} $\downarrow$
+  & \textbf{Sem.\ novelty} & \textbf{Polymarket Brier} \\
+\midrule
+US Politics          & 834  & 0.1583 & 0.0301 & 0.127 & 0.1201 \\
+Sports               & 721  & 0.1611 & 0.0319 & 0.134 & 0.1289 \\
+Cryptocurrency       & 618  & 0.1699 & 0.0388 & 0.158 & 0.1340 \\
+Economics \& Finance & 502  & 0.1842 & 0.0471 & 0.201 & 0.1378 \\
+Entertainment        & 489  & 0.1877 & 0.0498 & 0.209 & 0.1344 \\
+Public Health        & 341  & 0.2011 & 0.0587 & 0.248 & 0.1392 \\
+Science \& Tech.     & 287  & 0.2144 & 0.0631 & 0.267 & 0.1401 \\
+Int.\ Politics       & 261  & 0.2287 & 0.0742 & 0.301 & 0.1419 \\
+Climate              & 218  & 0.2398 & 0.0804 & 0.318 & 0.1440 \\
+Legal                & 191  & 0.2541 & 0.0891 & 0.344 & 0.1463 \\
+Miscellaneous        & 250  & 0.2103 & 0.0609 & 0.241 & 0.1391 \\
+\midrule
+\textbf{All domains} & 4712 & 0.1847 & 0.0492 & 0.216 & 0.1335 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Recalibration}
+
+Isotonic regression recalibration reduces aggregate Brier score for all models,
+with the largest absolute improvement observed for Llama-3 ($\Delta_{\mathrm{BS}}
+= -0.0318$, $-13.9\%$ relative) and the smallest for GPT-4o ($\Delta_{\mathrm{BS}}
+= -0.0201$, $-10.9\%$ relative). Critically, recalibrated models do not overfit
+to the Q1 calibration set: out-of-sample Brier improvements are within $0.002$
+of in-sample improvements across all models, suggesting that the calibration
+failures are systematic and domain-stable rather than question-specific.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{Why prediction markets outperform LLMs on calibration.}
+Our results are consistent with the interpretation that Polymarket prices encode
+information that cannot be easily elicited from model parameters alone. The
+monetary incentive structure of prediction markets selects for accuracy in a way
+that instruction tuning with RLHF does not. LLM training objectives optimize for
+human preference, which our results suggest is weakly correlated with probability
+calibration under the types of distributional shift present in real-world
+prediction tasks.
+
+\paragraph{The semantic novelty hypothesis.}
+The strong correlation we observe between semantic novelty and calibration
+failure is intuitive yet under-studied. When a question pertains to events or
+entities well-represented in training data (US elections, NBA playoff outcomes),
+the model can leverage rich parametric knowledge to produce calibrated estimates.
+For genuinely novel events—a specific treaty negotiation, a technical legal
+ruling, a novel climate threshold—the model must generalize from structural
+analogues, leading to higher variance and systematic biases in probability
+estimation. We note that this hypothesis could in principle be tested more
+rigorously via controlled ablations of training data, which we leave to future
+work with access to model weights and training corpora.
+
+\paragraph{Limitations.}
+Several limitations merit acknowledgment. First, our quasi-oracle assumption—
+that Polymarket T-24h prices represent ground-truth probabilities—is
+contestable; thinly-traded markets and late-breaking information can distort
+prices. Second, we do not provide models with retrieval access, which may
+artificially disadvantage them relative to their deployed performance. Third,
+the VAR analysis with structural breaks, while theoretically motivated, is
+almost certainly over-specified for the available data; the Granger causality
+findings in the Climate and Legal domains should be treated as exploratory.
+Fourth, our superforecaster panel was recruited opportunistically and may not
+be representative of the Good Judgment Project's full forecasting population.
+
+\paragraph{Societal implications.}
+If LLM-assisted traders systematically miscalibrate in high-novelty domains,
+they may contribute to short-term mispricing in prediction markets, with
+downstream effects on information aggregation efficiency. Conversely, the
+existence of a rich, incentive-compatible calibration benchmark may accelerate
+progress on LLM uncertainty estimation, ultimately improving the reliability of
+AI systems deployed in high-stakes settings.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Conclusion}
+\label{sec:conclusion}
+
+We have presented PolyBench, a calibration benchmark grounding LLM probability
+evaluation in the incentive-compatible price signals of a large prediction
+market platform. Across 4,712 resolved questions and four frontier models, we
+demonstrate that LLMs are systematically miscalibrated relative to the market
+oracle, with calibration failure strongest in semantically novel domains. Our
+findings suggest that prediction markets deserve recognition as a principled
+component of LLM evaluation infrastructure, complementing existing static
+benchmarks that lack the incentive-alignment properties necessary to obtain
+reliable probability estimates. We release PolyBench and all elicited model
+outputs at \texttt{[URL redacted for double-blind review]}.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

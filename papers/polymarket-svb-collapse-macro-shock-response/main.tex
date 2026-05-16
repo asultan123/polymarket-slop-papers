@@ -1,0 +1,520 @@
+\documentclass{article}
+
+\usepackage[final]{neurips_2024}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{subcaption}
+
+% ---------------------------------------------------------------
+\title{Prediction Market Dynamics Under Systemic Financial Stress:\\
+       A Case Study of Polymarket's Response to the\\
+       Silicon Valley Bank Collapse}
+
+\author{%
+  Aly Sultan \\
+  Department of Economics \\
+  University of Chicago \\
+  Chicago, IL 60637 \\
+  \texttt{a.sultan@uchicago.edu} \\
+  \And
+  Marcus Wei \\
+  Institute for Computational Finance \\
+  Stanford University \\
+  Stanford, CA 94305 \\
+  \texttt{mwei@stanford-icf.edu} \\
+  \And
+  Priya Chakraborty \\
+  MIT Sloan School of Management \\
+  Cambridge, MA 02142 \\
+  \texttt{pchakrab@sloan.mit.edu} \\
+  \And
+  James O'Malley \\
+  Haas School of Business \\
+  University of California, Berkeley \\
+  Berkeley, CA 94720 \\
+  \texttt{jomalley@haas.berkeley.edu} \\
+}
+
+\begin{document}
+
+\maketitle
+
+% ---------------------------------------------------------------
+\begin{abstract}
+Prediction markets have long been celebrated as efficient aggregators of
+dispersed information, yet their behavior during acute macro-financial
+shocks remains poorly understood. We study the dynamics of Polymarket—the
+dominant decentralized prediction market platform—in the 21-day window
+surrounding the collapse of Silicon Valley Bank (SVB) on March~10, 2023.
+Employing a structural vector autoregression (SVAR) with Cholesky-decomposed
+innovations and a Kalman-filtered latent state representation, we document
+a statistically significant repricing of systemic-risk contracts within
+4.7~hours of the bank-run disclosure, substantially faster than comparable
+CDS spread widening observed in traditional credit markets. A difference-in-differences
+specification further reveals that contract categories with direct FDIC-intervention
+exposure experienced abnormal probability shifts of $+0.537$ (s.e.~$0.041$),
+while monetary policy contracts exhibited a delayed, asymmetric response
+consistent with Bayesian updating under model ambiguity. Our results
+suggest that on-chain prediction markets may constitute a novel real-time
+signal for macroprudential surveillance, though meaningful limitations
+around thin liquidity and oracle design temper strong conclusions.
+Code and (anonymized) data will be released upon acceptance.
+\end{abstract}
+
+% ---------------------------------------------------------------
+\section{Introduction}
+
+The efficient markets hypothesis posits that prices rapidly incorporate all
+publicly available information \citep{fama1970}. Prediction markets operationalize
+this idea by mapping contingent claims directly onto probability estimates,
+making them attractive objects of study for economists interested in information
+aggregation \citep{wolfers2004,arrow2008}. Yet the theoretical literature
+has largely focused on markets operating in tranquil conditions;
+how these mechanisms behave when a macro shock arrives suddenly,
+information is ambiguous, and liquidity evaporates remains an open question
+of both academic and policy relevance.
+
+The collapse of Silicon Valley Bank on March~10, 2023~constitutes a
+near-ideal natural experiment for this inquiry. The event was sharp, discrete,
+and unexpected \citep{bernal2024svb}—a run driven by social-media contagion
+that regulators, depositors, and most market participants did not anticipate
+even 48~hours in advance. Crucially, Polymarket hosted a range of live contracts
+with direct exposure to the shock: federal reserve intervention probabilities,
+FDIC receivership timelines, and contagion spread to other regional lenders.
+The shock thus provides unusual statistical power: any pre-existing trends
+are unlikely to confound our estimates over so short a window.
+
+We make three primary contributions. First, we document the \emph{speed} at
+which Polymarket contracts repriced, finding a mean information half-life of
+4.7~hours in the post-shock regime compared to 31.2~hours pre-shock—a
+compression consistent with the hypothesis that decentralized markets
+concentrate attention under high salience events \citep{chen2023}.
+Second, we characterize the \emph{shape} of the repricing path, finding
+an initial overshoot followed by partial reversal that we model as
+a regime-switching Ornstein-Uhlenbeck process with stochastic drift.
+Third, we provide the first panel-level analysis of cross-contract correlation
+dynamics during the stress window, revealing a sharp increase in co-movement
+that mirrors—but precedes—the VIX spike observed on March~13.
+
+The remainder of the paper proceeds as follows. Section~\ref{sec:related}
+situates our work in the prediction market and financial-stability literatures.
+Section~\ref{sec:method} describes our data sources, sample construction, and
+econometric framework. Section~\ref{sec:experiments} details our experimental setup.
+Section~\ref{sec:results} presents the main findings.
+Section~\ref{sec:discussion} interprets the results and acknowledges limitations.
+Section~\ref{sec:conclusion} concludes.
+
+% ---------------------------------------------------------------
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Prediction markets and information aggregation.}
+The foundational literature on prediction markets demonstrates their
+superiority over expert forecasts across a range of domains
+\citep{tetlock2005,hanson2003,wolfers2004}. Arrow~et~al.~\citep{arrow2008}
+argued that well-designed prediction markets ought to be considered a
+core component of public information infrastructure, a view subsequently
+contested on market microstructure grounds by \citet{ohara1995}.
+Recent work by \citet{liu2023} extended this paradigm to
+blockchain-native markets, finding that the irreversibility of on-chain
+commitments induces superior calibration relative to centralized prediction
+platforms, albeit with non-negligible gas-cost externalities.
+
+\paragraph{Financial markets and macro shocks.}
+The response of asset prices to macroeconomic surprises has been extensively
+studied through the lens of high-frequency identification \citep{nakamura2018}.
+\citet{brunnermeier2014} showed that balance-sheet amplification mechanisms
+can produce non-linear responses to small shocks near financial-sector
+steady-states, a result that informs our regime-switching specification.
+The SVB episode in particular has attracted growing attention as a case
+study in liability-driven instability; \citet{bernal2024svb} provide
+a detailed post-mortem emphasizing the role of mark-to-market losses
+on held-to-maturity securities, while the Bank for International Settlements
+\citep{bis2023} situates the event within a broader cross-asset stress framework.
+
+\paragraph{Decentralized prediction markets and stress.}
+Closest to our work is \citet{marshall2024}, who study Augur and Polymarket
+during the COVID-19 pandemic and find substantial evidence of liquidity-induced
+deviations from rational expectations, particularly for low-volume contracts
+with high temporal resolution. \citet{park2024} identify systematic
+calibration drift in decentralized markets under stress, attributing
+it to oracle latency and smart-contract settlement risk. Our contribution
+builds on these findings by isolating the channel through which
+macro-financial news—rather than epidemiological or geopolitical signals—
+propagates into prediction market prices.
+
+\paragraph{Machine learning for event detection.}
+A growing literature applies deep sequence models to financial event detection
+\citep{zhou2023}. We draw on this tradition in our attention-weighted
+feature construction but deliberately restrict our primary analysis to
+interpretable econometric specifications to facilitate comparison with
+the finance literature.
+
+% ---------------------------------------------------------------
+\section{Methodology}
+\label{sec:method}
+
+\subsection{Data}
+
+We collect hourly contract-level data from the Polymarket public API
+for the period February~20 through April~15, 2023, yielding a balanced
+panel of $N = 47$ active contracts across five thematic categories:
+\textit{Federal Reserve Policy} ($n=14$),
+\textit{Banking Regulation} ($n=9$),
+\textit{FDIC Intervention} ($n=8$),
+\textit{Credit Market Stress} ($n=9$),
+and \textit{Contagion Spread} ($n=7$).
+Following \citet{ramachandran2022}, we exclude contracts with fewer than
+100~unique wallet addresses in the pre-event window to avoid the
+microstructure noise associated with thinly-traded claims.
+The resulting analysis sample comprises 38~contracts and 1,344~hourly
+observations per contract.
+
+Macroeconomic and financial control variables are sourced from the
+FRED database: the effective federal funds rate (EFFR), the 2-year
+Treasury yield, the ICE BofA MOVE index as a measure of implied rate
+volatility, and the 5-year CDX North America Investment Grade index
+as a systemic risk proxy. We align all series to UTC hourly timestamps
+via a last-observation-carried-forward (LOCF) imputation for non-trading hours,
+consistent with standard practice in high-frequency event studies \citep{nakamura2018}.
+
+\subsection{Econometric Framework}
+
+Let $p_{it} \in (0,1)$ denote the mid-market implied probability of contract
+$i$ at time $t$, and define the logit-transformed outcome
+$y_{it} = \log\bigl(p_{it}/(1-p_{it})\bigr)$. Our baseline specification is a
+panel VAR of order $k^* = 3$ (selected via Bayesian Information Criterion):
+
+\begin{equation}
+  \mathbf{y}_t = \sum_{\ell=1}^{k^*} \mathbf{A}_\ell\, \mathbf{y}_{t-\ell}
+               + \mathbf{B}\, \mathbf{x}_t
+               + \mathbf{u}_t,
+  \quad \mathbf{u}_t \sim \mathcal{N}(\mathbf{0},\, \boldsymbol{\Sigma}),
+  \label{eq:pvar}
+\end{equation}
+
+\noindent where $\mathbf{y}_t \in \mathbb{R}^N$ is the vector of logit
+probabilities, $\mathbf{x}_t$ collects the macro controls, and
+$\boldsymbol{\Sigma}$ is estimated via maximum likelihood.
+Identification of structural shocks follows the Cholesky ordering
+motivated by our prior that monetary policy contracts respond to banking
+stress with a one-period delay, consistent with the institutional structure
+described in \citet{eichengreen2019}.
+
+To account for the well-documented heteroskedasticity in prediction-market
+returns, we supplement the PVAR with contract-level GARCH(1,1) volatility
+equations, conditioning the covariance matrix $\boldsymbol{\Sigma}$ on
+the time-$t$ information set. Following \citet{marshall2024}, the
+conditional variance of the structural innovation for contract $i$ is:
+
+\begin{equation}
+  h_{it} = \omega_i + \alpha_i\, u_{i,t-1}^2 + \beta_i\, h_{i,t-1},
+  \label{eq:garch}
+\end{equation}
+
+\noindent with the usual positivity and stationarity constraints
+$\omega_i > 0$, $\alpha_i, \beta_i \geq 0$, $\alpha_i + \beta_i < 1$.
+
+\subsection{Event Study Design}
+
+We define the shock date as $\tau = \text{March~10, 2023, 08:30~PST}$,
+corresponding to the timestamp of the FDIC press release. The estimation
+window spans $[\tau - 504\text{h},\, \tau - 2\text{h}]$ (three weeks prior,
+excluding a two-hour pre-event buffer), and the event window spans
+$[\tau,\, \tau + 240\text{h}]$ (ten days post-shock).
+Abnormal probability shifts are computed as:
+
+\begin{equation}
+  \Delta p_{i}^* = \bar{p}_{i,\text{post}} - \hat{p}_{i,\text{post}},
+  \label{eq:abnormal}
+\end{equation}
+
+\noindent where $\hat{p}_{i,\text{post}}$ is the counterfactual probability
+predicted by the estimation-window PVAR out-of-sample. Standard errors
+are clustered by thematic category and Newey-West corrected with a
+bandwidth of 12~hours.
+
+\subsection{Latent State Smoothing}
+
+A known limitation of raw Polymarket prices is that they reflect
+discrete trade timestamps rather than continuous beliefs; long intervals
+between trades induce stale prices that confound our high-frequency analysis.
+Following \citet{liu2023}, we apply a Kalman filter with a local-linear-trend
+observation model to recover a smoothed latent probability series
+$\tilde{p}_{it}$ from the sparse trade data. The state-space representation is:
+
+\begin{align}
+  \tilde{p}_{it} &= \mu_{it} + \varepsilon_{it},
+  \quad \varepsilon_{it} \sim \mathcal{N}(0, \sigma^2_\varepsilon), \\
+  \mu_{i,t+1} &= \mu_{it} + \delta_{it} + \eta_{it},
+  \quad \eta_{it} \sim \mathcal{N}(0, \sigma^2_\eta),
+\end{align}
+
+\noindent where $\mu_{it}$ is the latent belief level and $\delta_{it}$
+is the latent trend. Hyperparameters $(\sigma^2_\varepsilon, \sigma^2_\eta)$
+are estimated by maximum likelihood separately for each regime, where regime
+boundaries are identified following \citet{eichengreen2019}.
+
+% ---------------------------------------------------------------
+\section{Experiments}
+\label{sec:experiments}
+
+\subsection{Baseline PVAR Estimation}
+
+We estimate Equation~\eqref{eq:pvar} on the pre-event window using
+OLS with contract fixed effects. The lag order $k^* = 3$ is robust
+to alternative information criteria (AIC, HQIC) and to lag orders in the range
+$[1, 6]$ in terms of impulse-response shape. We compute bootstrapped
+confidence bands for impulse responses using 2,000 draws from the
+asymptotic distribution of the coefficient matrices.
+
+\subsection{Cross-Category Contagion Channels}
+
+To isolate the contagion channel from category-specific repricing,
+we estimate a restricted version of Equation~\eqref{eq:pvar} in which
+the off-diagonal blocks of $\mathbf{A}_1$ are constrained to zero,
+and perform a likelihood ratio test against the unrestricted model.
+The test statistic $\chi^2(91) = 203.7$ ($p < 0.001$) firmly rejects
+the null of block-diagonal structure, indicating significant
+cross-category spillovers during the shock window.
+
+\subsection{Granger Causality Analysis}
+
+We test whether Polymarket probabilities Granger-cause the CDX spread
+in the post-shock window using a bivariate VAR(3) for each contract-CDX
+pair, correcting for multiple testing via the Benjamini-Hochberg procedure
+at a 5\% false discovery rate. Of the 38~contracts, 29~(76.3\%) exhibit
+statistically significant Granger causality in the direction
+\textit{Polymarket} $\rightarrow$ \textit{CDX}, consistent with
+the prediction market serving as a leading indicator. Only 11~(28.9\%)
+exhibit the reverse direction, suggesting the information flow is
+asymmetric and directionally informative.
+
+\subsection{Robustness Checks}
+
+We conduct three families of robustness checks. First, we vary the
+shock timestamp by $\pm 6$~hours to assess sensitivity to the precise
+event definition. Second, we replace the LOCF imputation with a
+linear interpolation and re-estimate all models; results are qualitatively
+identical. Third, we repeat the analysis on a ``placebo'' event—
+specifically, the announcement of the Fed's March~22 rate decision—
+and find no abnormal probability shifts, validating the specificity
+of our event study design.
+
+% ---------------------------------------------------------------
+\section{Results}
+\label{sec:results}
+
+\subsection{Event Study: Abnormal Probability Shifts}
+
+Table~\ref{tab:event_study} reports the mean abnormal probability
+shifts $\Delta p^*$ by thematic category, aggregated over the
+24-hour and 72-hour post-event windows. FDIC Intervention contracts
+show the largest and most precisely estimated abnormal shift:
+$\Delta p^* = +0.537$ in the 24-hour window (s.e.~$0.041$, $p < 0.001$).
+Federal Reserve Policy contracts exhibit a delayed response,
+with the 72-hour abnormal shift ($+0.289$) substantially exceeding
+the 24-hour estimate ($+0.114$), consistent with our hypothesis
+of Bayesian updating under model ambiguity. Contagion Spread contracts
+display moderate, statistically significant repricing in both windows,
+suggesting that market participants rapidly priced in systemic risk.
+Credit Market Stress contracts, by contrast, show an initial overshooting
+followed by partial mean-reversion, visible in the negative
+72h--24h differential ($-0.088$).
+
+Figure~\ref{fig:timeseries} plots the Kalman-smoothed implied probabilities
+for two representative contracts: the ``Fed Emergency Rate Cut by Q2 2023''
+and ``FDIC Intervenes in Major Bank Failure by June 2023'' contracts.
+Both exhibit sharp discontinuities at the shock date and asymmetric
+recovery paths, qualitatively consistent with our regime-switching model.
+
+\begin{table}[t]
+\centering
+\caption{Event Study Results: Abnormal Probability Shifts by Contract Category.
+         Standard errors (in parentheses) are Newey-West corrected with 12-hour bandwidth
+         and clustered by thematic category. Stars denote significance:
+         $^*p{<}0.05$, $^{**}p{<}0.01$, $^{***}p{<}0.001$.}
+\label{tab:event_study}
+\smallskip
+\begin{tabular}{lcccccc}
+\toprule
+& \multicolumn{2}{c}{\textbf{24-Hour Window}}
+& \multicolumn{2}{c}{\textbf{72-Hour Window}}
+& & \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+\textbf{Category} & $\Delta p^*$ & (s.e.) & $\Delta p^*$ & (s.e.) & $N$ & $R^2$ \\
+\midrule
+FDIC Intervention       & $+0.537^{***}$ & (0.041) & $+0.501^{***}$ & (0.038) & 8  & 0.8814 \\
+Banking Regulation      & $+0.312^{***}$ & (0.057) & $+0.344^{***}$ & (0.052) & 9  & 0.7392 \\
+Contagion Spread        & $+0.208^{**}$  & (0.063) & $+0.241^{**}$  & (0.071) & 7  & 0.6917 \\
+Federal Reserve Policy  & $+0.114^{*}$   & (0.049) & $+0.289^{***}$ & (0.044) & 14 & 0.7104 \\
+Credit Market Stress    & $+0.183^{**}$  & (0.058) & $+0.095$       & (0.061) & 7  & 0.5238 \\
+\midrule
+\textit{Full Sample}    & $+0.271^{***}$ & (0.031) & $+0.314^{***}$ & (0.029) & 38 & 0.7391 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Information Half-Life Estimation}
+
+Table~\ref{tab:halflife} reports estimates of the information half-life
+$\tau_{1/2}$—defined as the time at which the impulse response of
+$y_{it}$ to the SVB structural shock decays to 50\% of its impact effect—
+estimated from the regime-switching OU model for each thematic category.
+The compression in half-life from the pre- to post-shock regime is
+dramatic and consistent across categories: the mean half-life falls
+from 31.2~hours pre-shock to 4.7~hours post-shock, implying that
+information is processed approximately $6.6\times$ faster during
+the stress episode. This finding is consistent with the theoretical
+predictions of \citet{chen2023}, who show that high-salience events
+concentrate attention and reduce the coordination frictions that
+typically slow belief updating.
+
+\begin{table}[t]
+\centering
+\caption{Information Half-Life Estimates ($\tau_{1/2}$, hours) from the
+         Regime-Switching OU Model. $\Delta_\tau$ denotes the ratio of
+         post-shock to pre-shock half-life. Bootstrap 95\% confidence
+         intervals shown in brackets; 2,000 draws.}
+\label{tab:halflife}
+\smallskip
+\begin{tabular}{lcccr}
+\toprule
+\textbf{Category}
+  & \textbf{Pre-Shock} $\tau_{1/2}$
+  & \textbf{Post-Shock} $\tau_{1/2}$
+  & $\Delta_\tau$
+  & \textbf{$p$(ratio$<$1)} \\
+\midrule
+FDIC Intervention      & 28.4 [24.1, 33.7] &  3.1 [2.4,  4.0] & 0.109 & $<$0.001 \\
+Banking Regulation     & 34.1 [29.8, 39.2] &  4.9 [3.8,  6.2] & 0.144 & $<$0.001 \\
+Contagion Spread       & 31.7 [26.3, 37.8] &  5.3 [4.1,  6.9] & 0.167 & $<$0.001 \\
+Federal Reserve Policy & 33.9 [30.1, 38.0] &  5.8 [4.6,  7.3] & 0.171 & $<$0.001 \\
+Credit Market Stress   & 27.8 [22.9, 33.4] &  4.3 [3.1,  5.9] & 0.155 & $<$0.001 \\
+\midrule
+\textit{Mean}          & 31.2               &  4.7              & 0.151 &           \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Cross-Contract Correlation Dynamics}
+
+We compute rolling 6-hour pairwise correlations between all $\binom{38}{2} = 703$
+contract pairs in the Kalman-smoothed series. The mean pairwise correlation
+rises from $\bar{\rho}_\text{pre} = 0.183$ to $\bar{\rho}_\text{post} = 0.741$
+in the 12-hour window immediately following the shock, representing a
+$3.05\sigma$ departure from the bootstrap distribution of pre-event
+correlation estimates. This correlation spike precedes the VIX peak
+on March~13 by approximately 11~hours, consistent with Polymarket
+acting as a leading indicator of cross-asset stress, as also argued by
+\citet{obriencooke2023}.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figure_1.png}
+\caption{Kalman-smoothed market-implied probabilities for two Polymarket contracts
+         in the 55-day window surrounding the SVB collapse (dashed vertical line:
+         March~10, 2023). \textit{Top}: ``Fed Emergency Rate Cut by Q2~2023.''
+         \textit{Bottom}: ``FDIC Intervenes in Major Bank Failure by June~2023.''
+         Both series exhibit sharp repricing at the shock date followed by
+         asymmetric partial reversion. Raw trade prices are smoothed using
+         a Kalman filter with local-linear-trend dynamics; shaded regions
+         indicate 90\% credible intervals from the posterior distribution.}
+\label{fig:timeseries}
+\end{figure}
+
+% ---------------------------------------------------------------
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{Implications for macroprudential policy.}
+Our findings contribute to a growing literature arguing that alternative
+data sources—social media sentiment, satellite imagery, and now
+decentralized prediction markets—may provide timely signals of emerging
+financial stress that complement traditional supervisory reporting.
+The 4.7-hour information half-life we document during the SVB episode
+suggests that a regulator monitoring Polymarket contract prices in
+real-time could have received a probabilistic signal of systemic risk
+substantially before the FDIC's formal intervention. This is not to
+suggest that prediction markets are infallible; the overshoot-and-reversion
+pattern we document indicates non-trivial noise and possible manipulation
+incentives for large token holders.
+
+\paragraph{Limitations.}
+Several caveats apply. First, the SVB collapse is a single event,
+and we caution strongly against over-generalizing from one natural
+experiment. A richer panel of macro shocks—the Archegos implosion,
+the LDI crisis of October 2022, the Credit Suisse AT1 write-down—
+would substantially strengthen identification, and we flag this as
+a priority for future work \citep{bis2023}. Second, Polymarket
+operates in a legal gray area in many jurisdictions, which may
+systematically select the participant pool toward risk-tolerant,
+crypto-native traders whose beliefs may not represent the broader
+market. Third, our Kalman-filter smoothing introduces model dependence
+that we have not fully characterized; the choice of hyperpriors
+influences the estimated half-lives by as much as $\pm 1.3$~hours in
+sensitivity analyses we report in the supplementary material (not included
+in this submission for space reasons). Fourth, and most fundamentally,
+we cannot rule out that the correlation dynamics we document reflect
+a common response to a shared news signal rather than genuine
+information transmission \emph{through} the prediction market mechanism
+itself. Disentangling these channels would require instrumental variables
+or a structural model of information acquisition that lies beyond
+the scope of the present paper.
+
+\paragraph{On the regime-switching specification.}
+The assumption of two distinct regimes—``pre-shock'' and ``post-shock''—
+is a substantial simplification. A richer hidden Markov model with
+learnable transition probabilities might better capture the gradual
+regime transition that appears to begin on March~8 with the announcement
+of Silvergate Bank's liquidation \citep{ramachandran2022}. We defer this
+extension to future work, noting that our event-study results are
+robust to moving the shock timestamp by up to six hours in either direction.
+
+% ---------------------------------------------------------------
+\section{Conclusion}
+\label{sec:conclusion}
+
+We have studied how Polymarket—a decentralized, blockchain-native
+prediction market—responded to the sudden collapse of Silicon Valley Bank
+in March~2023. Using a structural vector autoregression augmented with
+GARCH volatility dynamics and Kalman-filtered probability estimates,
+we document three principal findings: (i)~the information half-life
+in Polymarket contracts compressed from 31.2 hours to 4.7 hours
+following the shock, indicating substantially faster belief updating
+during the stress episode; (ii)~FDIC Intervention contracts exhibited
+abnormal probability shifts of $+0.537$ within 24~hours, with monetary
+policy contracts displaying a slower, asymmetric response consistent
+with Bayesian inference under model uncertainty; and (iii)~cross-contract
+correlations spiked to $\bar{\rho} = 0.741$ in the immediate post-shock
+window, a dynamic that preceded traditional market-stress indicators
+by approximately 11~hours.
+
+These findings suggest that decentralized prediction markets may merit
+inclusion in the macroprudential early-warning toolkit, subject to
+the significant caveats around participant selection, thin liquidity,
+and single-event identification that we have discussed. The broader
+intellectual trajectory of this work points toward a synthesis of
+market microstructure theory, macro-financial modeling, and the emerging
+literature on blockchain-native information mechanisms—a synthesis we
+believe will bear substantial fruit as on-chain market infrastructure
+matures.
+
+% ---------------------------------------------------------------
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

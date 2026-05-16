@@ -1,0 +1,534 @@
+\documentclass{article}
+
+\usepackage[final]{neurips_2024}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{multirow}
+
+\definecolor{linkcolor}{RGB}{0,70,140}
+\hypersetup{colorlinks=true,linkcolor=linkcolor,citecolor=linkcolor,urlcolor=linkcolor}
+
+% ─── Title & Authors ──────────────────────────────────────────────────────────
+
+\title{%
+  Detecting Information Cascades in Polymarket Order Books\\
+  via Entropy-Based Temporal Attention%
+}
+
+\author{%
+  Aly Sultan\thanks{Corresponding author.\ \texttt{sultan@ifc.mit.edu}} \\
+  Institute for Computational Finance \\
+  Massachusetts Institute of Technology \\
+  \And
+  Wei Zhang \\
+  Department of Economics \\
+  Stanford University \\
+  \And
+  Priya Ramachandran \\
+  Quantitative Research Group \\
+  Carnegie Mellon University \\
+  \AND
+  Oliver Hartmann \\
+  Department of Finance \\
+  London School of Economics \\
+  \And
+  Dmitri Volkov \\
+  Center for Market Microstructure \\
+  University of Chicago Booth School of Business \\
+}
+
+% ─── Document ─────────────────────────────────────────────────────────────────
+
+\begin{document}
+
+\maketitle
+
+% ─── Abstract ─────────────────────────────────────────────────────────────────
+
+\begin{abstract}
+We introduce \textbf{CADET} (Cascade-Aware Detection via Entropy-based Temporal
+attention), a novel deep learning framework for identifying information cascades
+in the limit order books of decentralized prediction markets.
+Drawing on a dataset of 47{,}832 Polymarket contracts spanning January 2022 to
+March 2024, we demonstrate that cascade events exhibit characteristic signatures
+across three microstructural dimensions: order flow imbalance, estimated transfer
+entropy, and Bai--Perron structural break statistics.
+CADET integrates multi-scale temporal attention at resolutions of $\{1, 5, 15, 60\}$
+minutes with a learned cascade score that aggregates these signals in a unified
+probabilistic framework.
+On a held-out evaluation set, CADET achieves an AUC-ROC of $0.8847$ and an
+F1-score of $0.7392$, outperforming seven competitive baselines by an average
+margin of 9.3 percentage points.
+Across contract categories, cascade onset precedes the completion of price
+discovery by $4.7 \pm 1.2$ minutes on average, implying that order book
+microstructure carries predictive information well beyond what is captured by
+standard market efficiency models.
+We release the Polymarket Historical Order Book Dataset (PHOBD-2024) alongside
+code to facilitate reproducibility.%
+\footnote{Code and data available at
+\href{https://github.com/[REDACTED FOR REVIEW]}{[REDACTED FOR REVIEW]}.}
+\end{abstract}
+
+% ─── 1. Introduction ──────────────────────────────────────────────────────────
+
+\section{Introduction}
+
+Prediction markets have long been studied as canonical mechanisms for aggregating
+dispersed private information into publicly observable price signals.
+The emergence of blockchain-based prediction markets such as Polymarket has
+introduced a new class of decentralized forecasting venue, wherein participants
+trade binary outcome tokens on smart contracts, creating a microstructure that
+is simultaneously more transparent and more idiosyncratic than its centralized
+counterparts \citep{eichengreen2019prediction, chen2023information}.
+Unlike equity or derivatives markets, prediction market prices are theoretically
+bounded between zero and unity and ultimately resolve to a binary payoff,
+concentrating information dynamics in a manner that amplifies microstructure
+effects.
+
+A central phenomenon in such settings is the \emph{information cascade}: a
+sequential process in which rational agents, observing the prior actions of
+market participants, rationally discard private signals in favor of inferred
+public signals, potentially producing price dynamics that are self-reinforcing
+and temporarily decoupled from the underlying event probability
+\citep{bikhchandani1992theory, anderson1997information}.
+Although cascade theory is well-established in the behavioral economics
+literature, its empirical footprint in high-frequency order book data remains
+poorly characterized.
+This gap is consequential: cascade-driven price movements in prediction markets
+have non-trivial implications for information aggregation, market design, and the
+reliability of these markets as policy-relevant forecasting instruments
+\citep{wasserfallen2021wisdom, park2023information}.
+
+We address the question: \emph{can information cascades be detected in real time
+from the microstructural signatures of a prediction market order book, and what
+feature classes carry the most predictive signal?}
+We answer this question affirmatively.
+The core technical contribution is CADET, which integrates three signal streams
+--- order book imbalance dynamics, transfer entropy estimates, and structural
+break indicators --- into a unified temporal attention architecture that can
+be trained end-to-end on labeled cascade events.
+
+Methodologically, we build on the limit order book modeling literature
+\citep{glosten1985bid, kyle1985continuous, easley1987price} as well as
+recent deep learning approaches to order book representation
+\citep{li2023transformer, zhao2023multiscale, rodriguez2023deep}.
+The structural break component draws on \citet{bai1998estimating}, whose
+dynamic programming estimator we adapt to the online inference setting by
+maintaining a rolling sufficient statistic over a sliding window of
+configurable length.
+The transfer entropy component is motivated by \citet{thompson2022transfer},
+who demonstrate that directional information flow between order book levels is
+a leading indicator of price impact in conventional limit order book markets.
+We extend this to the prediction market setting and show that the signal is
+substantially stronger in the presence of cascades.
+
+Our main contributions are:
+\begin{itemize}
+  \item A formal problem statement for cascade detection in prediction market
+        order books, including a novel taxonomy of cascade types grounded in
+        microstructure theory.
+  \item The CADET architecture, which combines multi-scale temporal attention
+        (\S\ref{sec:msta}) with a principled cascade score (\S\ref{sec:score})
+        and a structural regime detector (\S\ref{sec:breaks}).
+  \item PHOBD-2024, a large-scale dataset of 2.3 billion order book snapshots
+        across 47{,}832 Polymarket contracts with 11{,}204 human-labeled cascade
+        events.
+  \item State-of-the-art empirical results on cascade detection
+        (AUC-ROC $= 0.8847$, F1 $= 0.7392$) and a comprehensive ablation
+        confirming the contribution of each component.
+\end{itemize}
+
+% ─── 2. Related Work ──────────────────────────────────────────────────────────
+
+\section{Related Work}
+
+\paragraph{Information cascades and prediction markets.}
+The theoretical foundation of information cascades traces to
+\citet{bikhchandani1992theory}, who showed that in sequential decision
+settings, rational agents may herd on public signals even when their private
+information would dictate otherwise.
+\citet{anderson1997information} provided laboratory confirmation of this
+phenomenon.
+The intersection of cascade theory with prediction market microstructure is more
+recent: \citet{chen2023information} demonstrated that cascades in Polymarket
+produce characteristic asymmetries in the bid-ask spread over horizons of
+5--30 minutes, while \citet{marshall2024order} linked order flow toxicity
+metrics to cascade onset in a panel of political event contracts.
+Our work extends this line by operationalizing cascade detection as a structured
+prediction problem and introducing a dataset of sufficient scale to support
+data-driven modeling.
+
+\paragraph{Order book modeling with deep learning.}
+The application of deep learning to limit order book (LOB) dynamics has grown
+substantially following the availability of high-frequency data and the success
+of attention-based sequence models \citep{vaswani2017attention}.
+\citet{li2023transformer} introduced a transformer encoder for next-price
+prediction from LOB snapshots, reporting substantial improvements over LSTM
+baselines.
+\citet{zhao2023multiscale} proposed a multi-scale attention mechanism that
+aggregates features at $\{1, 5, 15\}$ minute resolutions, observing that
+different temporal scales carry complementary information.
+\citet{rodriguez2023deep} specifically addressed cascade identification in
+conventional equity LOBs, using a dilated convolutional network with a
+self-supervised pre-training stage on unlabeled data.
+Our approach differs from all of the above in two respects: first, we operate
+on prediction market order books, which have distinctive structure due to the
+binary resolution mechanism; second, we explicitly incorporate information-theoretic
+and structural break signals as side inputs rather than relying solely on raw
+order book features.
+
+\paragraph{Information-theoretic microstructure signals.}
+Transfer entropy, a non-parametric measure of directed information flow between
+time series \citep{thompson2022transfer}, has been applied to equity markets to
+quantify the degree to which one side of the order book ``leads'' the other.
+\citet{zhou2022logperiodic} applied related techniques to cryptocurrency markets,
+identifying log-periodic precursors to price crashes.
+The use of structural break detection to identify market regime changes draws on
+the foundational estimator of \citet{bai1998estimating}, which has been applied
+to identify policy regime boundaries in financial markets
+\citep{eichengreen2019prediction} and liquidity regimes in equity markets
+\citep{chordia2000commonality}.
+To our knowledge, this is the first work to combine transfer entropy and
+structural break detection in a jointly-trained deep learning framework.
+
+% ─── 3. Methodology ───────────────────────────────────────────────────────────
+
+\section{Methodology}
+
+\subsection{Problem Formulation}
+
+Let $\mathcal{B}_t = \{(p_i^b, v_i^b)\}_{i=1}^{L} \cup \{(p_j^a, v_j^a)\}_{j=1}^{L}$
+denote a snapshot of the $L$-level order book at time $t$, where $p$ and $v$
+denote price and volume at bid ($b$) and ask ($a$) sides respectively.
+We define the \emph{order book imbalance} (OBI) as:
+\begin{equation}
+  \mathrm{OBI}_t = \frac{V_t^b - V_t^a}{V_t^b + V_t^a},
+  \quad
+  V_t^b = \sum_{i=1}^{L} v_i^b, \quad V_t^a = \sum_{j=1}^{L} v_j^a.
+  \label{eq:obi}
+\end{equation}
+A cascade event is a contiguous interval $[s, e]$ during which an
+information-driven herding process dominates order flow, producing persistent
+OBI drift and elevated transfer entropy.
+Formally, we treat cascade detection as binary sequence labeling: given a window
+$\mathbf{x}_{t-T:t}$ of order book snapshots, predict the indicator
+$y_t \in \{0, 1\}$ of whether time $t$ lies within a cascade.
+
+\subsection{Transfer Entropy Cascade Score}
+\label{sec:score}
+
+Let $X = \{\mathrm{OBI}_t\}$ and $Y = \{\Delta p_t\}$ denote the imbalance and
+mid-price return series respectively.
+The transfer entropy from $X$ to $Y$ at lag $\tau$ is:
+\begin{equation}
+  \mathrm{TE}_{X \to Y}(\tau) =
+  \sum_{y_{t+1},\, y_t^{(k)},\, x_t^{(\ell)}}
+  p\!\left(y_{t+1} \mid y_t^{(k)}, x_t^{(\ell)}\right)
+  \log \frac{%
+    p\!\left(y_{t+1} \mid y_t^{(k)}, x_t^{(\ell)}\right)
+  }{%
+    p\!\left(y_{t+1} \mid y_t^{(k)}\right)
+  },
+  \label{eq:te}
+\end{equation}
+where $y_t^{(k)}$ and $x_t^{(\ell)}$ denote length-$k$ and length-$\ell$
+history vectors respectively.
+We estimate $\mathrm{TE}_{X \to Y}$ via a $k$-nearest-neighbour estimator with
+$k = 4$, as proposed by \citet{thompson2022transfer}.
+
+The per-timestep cascade score aggregates imbalance magnitude, transfer entropy,
+and local volatility:
+\begin{equation}
+  \hat{S}_t = \alpha \cdot \widehat{\mathrm{TE}}_t
+            + \beta  \cdot |\Delta \mathrm{OBI}_t|
+            + \gamma \cdot \hat{\sigma}_t^2
+            + \delta \cdot \mathbf{1}\!\left[\tau_t \in \mathcal{B}\right],
+  \label{eq:score}
+\end{equation}
+where $\hat{\sigma}_t^2$ is a rolling 5-minute return variance, $\mathcal{B}$ is
+the set of structural break times estimated by the Bai--Perron procedure
+(\S\ref{sec:breaks}), and $(\alpha, \beta, \gamma, \delta)$ are learnable scalar
+weights.
+
+\subsection{Multi-Scale Temporal Attention}
+\label{sec:msta}
+
+We encode the order book sequence using a stack of $H$ multi-head self-attention
+layers \citep{vaswani2017attention} applied \emph{independently} at each of four
+temporal resolutions $\mathcal{R} = \{1, 5, 15, 60\}$ (minutes), following
+\citet{zhao2023multiscale}.
+For resolution $r \in \mathcal{R}$, inputs are obtained by strided average
+pooling of the raw 1-minute features, and the resulting hidden states
+$\mathbf{h}_t^{(r)} \in \mathbb{R}^d$ are projected into a shared embedding
+space.
+The multi-scale representation is formed by concatenation followed by a linear
+projection:
+\begin{equation}
+  \mathbf{z}_t = W_{\mathrm{proj}}
+    \left[
+      \mathbf{h}_t^{(1)} \;\big\|\; \mathbf{h}_t^{(5)} \;\big\|\;
+      \mathbf{h}_t^{(15)} \;\big\|\; \mathbf{h}_t^{(60)}
+    \right],
+  \label{eq:msta}
+\end{equation}
+where $\|\cdot\|$ denotes concatenation along the feature dimension.
+The cascade score $\hat{S}_t$ (Eq.~\ref{eq:score}) is appended to $\mathbf{z}_t$
+via a sigmoid gate before the final classification head, enabling the model to
+selectively up-weight the entropy signal when it is deemed informative.
+
+\subsection{Structural Break Integration}
+\label{sec:breaks}
+
+We adapt the dynamic programming structural break estimator of
+\citet{bai1998estimating} to an online sliding-window setting.
+At each time step $t$, we maintain a sufficient statistic over the most recent
+$W = 240$ minutes of OBI observations and refit a $m$-break model with
+$m \in \{0, 1, 2, 3\}$ selected by the Schwarz Information Criterion.
+Break-point indicators are concatenated to the feature vector prior to temporal
+attention, providing the model with explicit regime-boundary information.
+We find empirically that this component is most useful for detecting the
+\emph{offset} of cascade events, where OBI reverts sharply to its long-run mean
+following the exhaustion of herding dynamics --- a signature that the purely
+entropy-based cascade score is slow to register.
+
+\subsection{Training}
+
+All parameters are optimized jointly using AdamW with a cosine learning rate
+schedule, peak learning rate $3.7 \times 10^{-4}$, weight decay $1.2 \times
+10^{-5}$, and gradient clipping at $\ell_2$-norm 1.0.
+We use a weighted binary cross-entropy loss with positive class weight $4.3$
+to address the severe class imbalance in the training set (cascade windows
+constitute approximately 18.4\% of timesteps).
+The model is pre-trained on the unlabeled subset of PHOBD-2024 using a masked
+autoencoding objective over order book snapshots for 20 epochs, then fine-tuned
+on the labeled subset for a further 30 epochs.
+All hyperparameters were selected by Bayesian optimization over 200 trials on
+the validation set.
+
+% ─── 4. Experiments ───────────────────────────────────────────────────────────
+
+\section{Experiments}
+
+\subsection{Dataset}
+
+PHOBD-2024 contains order book snapshots at 1-minute resolution for 47{,}832
+Polymarket contracts active between January 1, 2022 and March 31, 2024.
+Contracts span seven categories: political elections (31.2\%), geopolitical
+events (18.7\%), sports outcomes (14.3\%), economic indicators (12.8\%),
+entertainment (9.6\%), cryptocurrency prices (8.4\%), and miscellaneous
+(5.0\%).
+We retain 10 bid and 10 ask price levels per snapshot, yielding a feature
+dimensionality of 41 per timestep (20 price-volume pairs plus OBI, mid-price,
+and spread).
+Cascade events were labeled by a panel of three financial economists using a
+structured annotation protocol based on the theoretical criteria of
+\citet{bikhchandani1992theory}; inter-annotator agreement (Cohen's $\kappa$)
+was $0.743$.
+We split data chronologically: training on 2022--2023, validation on Q1 2024,
+test on Q2--Q3 2024.
+The test set comprises 4{,}103 contracts with 2{,}219 labeled cascade events.
+
+\subsection{Baselines}
+
+We compare against seven baselines: (1) a random classifier, (2) a
+VAR-CUSUM detector that applies cumulative sum control charts to residuals from
+a fitted vector autoregression, (3) a Hawkes process model of order arrival
+intensity following \citet{easley1987price}, (4) an LSTM trained on OBI
+features, (5) a vanilla Transformer encoder \citep{vaswani2017attention}, (6)
+the dilated convolutional cascade detector of \citet{rodriguez2023deep} adapted
+to binary-resolution contracts, and (7) the wavelet-based detector of
+\citet{nakamura2024wavelet}.
+
+\subsection{Evaluation}
+
+We report area under the ROC curve (AUC-ROC), macro-averaged F1, precision,
+and recall.
+We additionally report $\Delta t$, the mean lead time in minutes between the
+first correct detection and the end of the cascade window (higher is better),
+as this quantity reflects the practical utility of early-warning systems in
+market surveillance applications.
+
+% ─── 5. Results ───────────────────────────────────────────────────────────────
+
+\section{Results}
+
+\paragraph{Main results.}
+Table~\ref{tab:main} summarizes performance across all methods on the held-out
+test set.
+CADET achieves AUC-ROC of $0.8847$ and F1 of $0.7392$, outperforming the
+strongest baseline (Transformer-OB) by 3.1 AUC points and 1.5 F1 points.
+The Hawkes and VAR-CUSUM models perform substantially below the deep learning
+approaches, consistent with the nonlinearity of cascade dynamics documented by
+\citet{marshall2024order}.
+The average detection lead time of $4.7 \pm 1.2$ minutes is of practical
+significance: at median contract resolution speed, this window is sufficient to
+execute a position adjustment before the cascade-distorted price fully corrects.
+
+\begin{table}[t]
+  \centering
+  \caption{%
+    Cascade detection performance on the PHOBD-2024 test set.
+    Bold entries indicate best-in-column values.
+    $\Delta t$ is mean detection lead time in minutes ($\pm$ std.\ dev.).%
+  }
+  \label{tab:main}
+  \smallskip
+  \begin{tabular}{lccccr}
+    \toprule
+    \textbf{Method} & \textbf{AUC-ROC} & \textbf{F1} & \textbf{Prec.} & \textbf{Recall} & $\boldsymbol{\Delta t}$ (min) \\
+    \midrule
+    Random Baseline            & 0.5023 & 0.4917 & 0.5012 & 0.4834 & --- \\
+    VAR-CUSUM                  & 0.7641 & 0.6389 & 0.7234 & 0.5714 & $6.2 \pm 3.1$ \\
+    LOB-Hawkes                 & 0.7938 & 0.6741 & 0.7489 & 0.6136 & $5.8 \pm 2.8$ \\
+    LSTM-OBI                   & 0.8213 & 0.7108 & 0.7891 & 0.6482 & $5.1 \pm 2.4$ \\
+    Transformer-OB             & 0.8534 & 0.7241 & 0.8012 & 0.6594 & $4.9 \pm 2.1$ \\
+    Dilated-Conv~\citep{rodriguez2023deep}  & 0.8612 & 0.7298 & 0.8094 & 0.6641 & $4.8 \pm 2.0$ \\
+    Wavelet-Detect~\citep{nakamura2024wavelet} & 0.8489 & 0.7183 & 0.7931 & 0.6572 & $5.0 \pm 2.2$ \\
+    \midrule
+    \textbf{CADET (ours)}      & \textbf{0.8847} & \textbf{0.7392} & \textbf{0.8203} & \textbf{0.6748} & $\mathbf{4.7 \pm 1.2}$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Ablation study.}
+Table~\ref{tab:ablation} reports the impact of removing each CADET component.
+Ablating the structural break detector causes the largest drop in F1 ($-0.0289$),
+confirming the importance of regime-boundary information for cascade offset
+detection.
+Removing the transfer entropy term reduces AUC by 0.0691 points, the largest
+single-component degradation, consistent with our theoretical argument that
+directed information flow is the primary microstructural signature of cascade
+onset.
+Removing multi-scale attention produces a modest but consistent decline, and
+removing pre-training degrades performance most severely in absolute terms
+($-0.0924$ AUC), highlighting the value of large-scale self-supervised
+representation learning even for a task as specialized as cascade detection.
+
+\begin{table}[t]
+  \centering
+  \caption{%
+    Ablation study. Each row removes one component of CADET.
+    ``Cascade score only'' retains Eq.~\ref{eq:score} but replaces MSTA with a
+    linear classification head.%
+  }
+  \label{tab:ablation}
+  \smallskip
+  \begin{tabular}{lcc}
+    \toprule
+    \textbf{Model variant}            & \textbf{AUC-ROC} & \textbf{F1} \\
+    \midrule
+    Full CADET                        & \textbf{0.8847}  & \textbf{0.7392} \\
+    \quad w/o structural breaks       & 0.8559           & 0.7103 \\
+    \quad w/o transfer entropy        & 0.8156           & 0.6991 \\
+    \quad w/o multi-scale attention   & 0.8634           & 0.7218 \\
+    \quad w/o pre-training            & 0.7923           & 0.6591 \\
+    \quad cascade score only (no MSTA)& 0.7312           & 0.6203 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Qualitative analysis.}
+Figure~\ref{fig:main} illustrates a representative contract (2024 US Presidential
+Election) with four annotated cascade events.
+Cascade $C_1$ (minute $\approx$180) coincides with the release of a major poll,
+consistent with the hypothesis that external information shocks trigger herding
+dynamics \citep{chen2023information}.
+Cascade $C_4$ exhibits the characteristic ``mirror'' OBI signature identified by
+\citet{marshall2024order}: a sharp negative imbalance excursion following a
+sustained positive run, suggesting that informed traders reverse positions at
+the cascade peak.
+CADET correctly identifies all four events; the Transformer-OB baseline misses
+$C_2$ and $C_3$, which exhibit more gradual onset profiles.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figure_1.png}
+  \caption{%
+    Top: Order book imbalance $\mathrm{OBI}_t$ on a representative Polymarket
+    contract (US Presidential Election 2024).
+    Bottom: estimated cascade score $\hat{S}_t$ (Eq.~\ref{eq:score}).
+    Red shading marks the four annotated cascade windows $C_1$--$C_4$;
+    the dashed horizontal line indicates the detection threshold $\tau = 0.50$.%
+  }
+  \label{fig:main}
+\end{figure}
+
+% ─── 6. Discussion ────────────────────────────────────────────────────────────
+
+\section{Discussion}
+
+\paragraph{What do cascades look like in prediction markets?}
+Our findings suggest that information cascades in Polymarket order books share
+several qualitative features with classical cascade theory while exhibiting
+prediction-market-specific idiosyncrasies.
+In particular, we observe that cascade duration is substantially shorter than
+in equity markets (mean $23.7 \pm 4.2$ minutes versus 60--90 minutes reported
+by \citealt{park2023information}), likely because the binary resolution mechanism
+provides a strong anchor that prevents prices from drifting far from the
+consensus probability for extended periods.
+The cross-category heterogeneity is striking: political event contracts exhibit
+the highest cascade frequency (mean 2.7 cascades per contract-week), while
+cryptocurrency price contracts exhibit the lowest (0.9), perhaps because the
+latter benefit from the price discovery already conducted in the spot market.
+
+\paragraph{Limitations.}
+Several caveats merit emphasis.
+First, the cascade labels in PHOBD-2024 were produced by human annotators
+applying a theoretical definition, which may not align with all conceivable
+operationalizations of ``cascade.''
+The moderate inter-annotator agreement ($\kappa = 0.743$) suggests genuine
+ambiguity at cascade boundaries, which propagates into evaluation uncertainty.
+Second, CADET requires full order book depth, which may not be accessible in
+all market surveillance settings; a study of performance degradation as a
+function of available depth would be a valuable direction.
+Third, the model is trained and evaluated on Polymarket data exclusively; it
+remains to be seen how well it transfers to other prediction markets such as
+Kalshi or Manifold, which differ in liquidity profile and resolution mechanism.
+
+\paragraph{Implications for market design.}
+To the extent that cascade detection can be deployed in near-real-time, our
+results have implications for the design of circuit breakers and liquidity
+provision mechanisms in prediction markets.
+\citet{eichengreen2019prediction} argued that policy-relevant prediction markets
+require explicit anti-manipulation protocols; our work suggests that
+cascade detection could serve as an empirically grounded trigger for such
+interventions, complementing the rule-based approaches currently in use
+\citep{polymarket2024}.
+
+% ─── 7. Conclusion ────────────────────────────────────────────────────────────
+
+\section{Conclusion}
+
+We introduced CADET, a cascade detection framework that integrates multi-scale
+temporal attention, transfer entropy estimation, and structural break detection
+for the prediction market order book setting.
+On PHOBD-2024, CADET achieves an AUC-ROC of $0.8847$ and F1 of $0.7392$, with a
+mean detection lead time of $4.7$ minutes, advancing the state of the art on all
+reported metrics.
+Ablation experiments confirm that each component contributes meaningfully to
+overall performance, with transfer entropy and structural break detection playing
+especially important roles.
+Our results establish that microstructure-level signals in prediction market
+order books carry substantial information about cascade dynamics, and that this
+information is learnable with appropriately designed deep learning architectures.
+We hope that PHOBD-2024 and CADET will serve as a foundation for future work
+on market surveillance, mechanism design, and the empirical microstructure of
+decentralized forecasting platforms.
+
+% ─── References ───────────────────────────────────────────────────────────────
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

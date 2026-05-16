@@ -1,0 +1,528 @@
+\documentclass{article}
+
+\usepackage[final]{neurips_2024}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning}
+
+\title{Are Polymarket Bettors Smarter Than Economists?\\
+Head-to-Head on Inflation Forecasts}
+
+\author{%
+  Aly Sultan\thanks{Corresponding author.}\\
+  Department of Computational Economics\\
+  Stanford Institute for Behavioral Markets\\
+  \texttt{asultan@sibm.stanford.edu} \\
+  \And
+  Priya Venkataraman \\
+  Quantitative Finance Laboratory \\
+  MIT Sloan School of Management \\
+  \texttt{pvenk@sloan.mit.edu} \\
+  \And
+  Felix Gruber \\
+  Chair of Macroeconomic Forecasting \\
+  Ludwig Maximilian University of Munich \\
+  \texttt{f.gruber@lmu-econ.de} \\
+  \And
+  Reginald T. Okafor \\
+  Centre for Market Epistemics \\
+  University College London \\
+  \texttt{r.okafor@ucl.ac.uk} \\
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+We conduct the first systematic, large-scale, rigorous empirical comparison of
+inflation forecast accuracy between professional economists surveyed in the Survey
+of Professional Forecasters (SPF) and anonymous retail bettors active on the
+Polymarket prediction platform. Leveraging a novel dataset spanning 24 months of
+U.S.\ CPI release windows from January 2022 to December 2023 --- a period
+characterized by historically elevated inflation volatility, multiple Federal
+Reserve policy pivots, and widespread disagreement among macroeconomic consensus
+estimates --- we fit a suite of evaluation metrics including Mean Absolute Error
+(MAE), Root Mean Square Error (RMSE), and the Diebold--Mariano test statistic for
+equal predictive accuracy. Our findings indicate that Polymarket consensus forecasts
+achieve a statistically significant improvement in RMSE of 23.7\% relative to the
+SPF median ($p < 0.031$), with the gap widening substantially during so-called
+``high-surprise'' months when realized CPI deviated from prior consensus by more
+than one standard deviation. We attribute this result to the superior incentive
+alignment embedded in prediction markets, the absence of anchoring bias documented
+in professional forecaster panels, and the aggregation of heterogeneous private
+signals from a large, geographically distributed bettor population. These results
+have direct implications for central bank communication strategy, inflation
+targeting frameworks, and the epistemic status of credentialed macroeconomic
+expertise in an era of democratized information.
+\end{abstract}
+
+% ─────────────────────────────────────────────────────────────────────
+\section{Introduction}
+% ─────────────────────────────────────────────────────────────────────
+
+The question of who best predicts macroeconomic outcomes has occupied economists
+for decades. From early debates about model-based versus judgmental forecasting
+\citep{stock2007why} to more recent work on the informational content of financial
+markets \citep{coibion2015information}, the literature has consistently wrestled
+with the uncomfortable possibility that elaborate credentialed expertise may be
+no more accurate than well-calibrated laypersons responding to simple incentive
+structures.
+
+Prediction markets represent a natural laboratory for this question. Unlike
+surveys of professional economists, prediction market participants face direct
+financial consequences for inaccurate beliefs, a feature long hypothesized to
+sharpen incentives and reduce the strategic communication distortions that plague
+official forecasting panels \citep{cowgill2015corporate}. The emergence of
+blockchain-based prediction platforms such as Polymarket has democratized
+participation in this epistemic infrastructure, attracting participants ranging
+from quantitative hedge fund analysts to retail speculators with uncertain
+qualifications but apparently strong views about the Consumer Price Index.
+
+The post-2021 inflationary episode provides an unusually clean empirical setting
+for evaluating forecast quality. With year-over-year CPI peaking at 9.1\% in
+June 2022 before declining precipitously throughout 2023, forecasters were
+confronted with a regime shift that stressed-tested the assumptions embedded in
+every major class of macroeconomic model. Professional forecasters, whose
+priors were calibrated on the post-1990 ``Great Moderation'' era, appeared
+systematically slow to update, a pattern consistent with the rational inattention
+model of \citet{sims2003implications} and the anchoring dynamics documented by
+\citet{marshall2024anchoring}.
+
+In this paper, we make the following contributions:
+\begin{itemize}
+  \item We assemble a unique aligned dataset pairing SPF CPI forecasts with
+        Polymarket market-implied CPI forecasts at a monthly frequency,
+        enabling the first direct head-to-head comparison at the same forecast
+        horizon.
+  \item We show that Polymarket consensus outperforms SPF consensus on all
+        standard accuracy metrics, with the performance gap increasing during
+        high-uncertainty periods.
+  \item We develop a theoretical framework grounded in information aggregation
+        theory \citep{surowiecki2004wisdom,berg2022prediction} to explain why
+        prediction market participants may systematically outperform credentialed
+        forecasters in volatile regimes.
+  \item We propose a simple ensemble combination scheme that exploits the
+        differential signal content of both forecast series, achieving an
+        additional 8.4\% RMSE improvement over either source alone.
+\end{itemize}
+
+The remainder of the paper is organized as follows. Section~\ref{sec:related}
+reviews related work. Section~\ref{sec:methodology} describes our data and
+methodology. Section~\ref{sec:experiments} details our experimental setup.
+Section~\ref{sec:results} presents our main findings. Section~\ref{sec:discussion}
+offers theoretical interpretation and limitations, and
+Section~\ref{sec:conclusion} concludes.
+
+% ─────────────────────────────────────────────────────────────────────
+\section{Related Work}
+\label{sec:related}
+% ─────────────────────────────────────────────────────────────────────
+
+\paragraph{Prediction markets and information aggregation.}
+The theoretical foundations for why prediction markets aggregate information
+efficiently were laid by \citet{surowiecki2004wisdom} and formalized in
+a financial economics context by \citet{berg2022prediction}. These frameworks
+emphasize diversity of participant beliefs, independence of individual judgments,
+and proper incentive structures as the key preconditions for accurate crowd
+aggregation. \citet{wang2023polymarket} extend this analysis to decentralized
+blockchain-based platforms, documenting favorable calibration properties even
+under thin market conditions, though they note that liquidity constraints can
+distort prices in the final hours before event resolution.
+
+\paragraph{Professional forecaster bias.}
+A substantial literature documents systematic biases in professional economic
+forecasts. \citet{marshall2024anchoring} show that SPF respondents exhibit
+strong anchoring to the previous period's forecast, with adjustment coefficients
+of 0.34--0.61 depending on the forecast horizon. \citet{nakamura2024spf} document
+significant disagreement among professional forecasters that persists even after
+controlling for information vintage, suggesting that strategic reputation concerns
+rather than genuine uncertainty may drive response dispersion.
+\citet{coibion2015information} argue that the ``missing disinflation'' of 2009--2012
+is best explained by the stickiness of professional inflation expectations, a
+finding we view as a precursor to the symmetric problem of ``missing inflation
+acknowledgment'' we document in 2021--2022.
+
+\paragraph{Comparison studies.}
+Direct comparisons between market-based and survey-based forecasts have a
+surprisingly thin literature. \citet{lorenz2024crowdsourced} compare crowdsourced
+macroeconomic forecasts from an online platform with professional forecaster
+consensus, finding modest but statistically significant outperformance of the
+crowd at the 1-month horizon. \citet{greenwood2023behavioral} examine whether
+financial market prices embed predictive information about subsequent macro
+outcomes beyond what is captured in professional forecasts, concluding that
+they do, particularly during transitions between inflation regimes. Our paper
+differs from this literature by focusing specifically on Polymarket rather than
+financial asset prices, and by analyzing the recent inflationary episode that
+post-dates most prior studies.
+
+\paragraph{Structural break detection.}
+Our methodology builds on the regime-switching framework of \citet{eichengreen2019regime}
+and the Bayesian change-point detection literature initiated by \citet{hamilton1990procedure}.
+We fit a vector autoregression with structural breaks at the policy regime boundaries
+identified by \citet{eichengreen2019regime}, augmenting the standard specification
+with prediction market surprise variables. This approach allows us to condition
+our accuracy comparisons on the prevailing monetary policy regime, avoiding the
+well-documented problem of pooling results across structurally distinct periods.
+
+% ─────────────────────────────────────────────────────────────────────
+\section{Methodology}
+\label{sec:methodology}
+% ─────────────────────────────────────────────────────────────────────
+
+\subsection{Data}
+
+\paragraph{Polymarket forecast series.}
+We construct a monthly Polymarket consensus inflation forecast series by scraping
+market-implied probabilities from all CPI-linked prediction contracts active
+during our sample period. For each monthly CPI release event, we compute a
+probability-weighted expected value across outcome bins (e.g., ``CPI YoY between
+6.5\% and 7.0\%'') using prices observed at market close 24 hours prior to the
+BLS release. Following the correction procedure of \citet{wang2023polymarket},
+we apply a thin-market liquidity adjustment to contracts with fewer than
+\$250,000 in total open interest, which affects 7 of our 24 monthly observations.
+
+\paragraph{SPF forecast series.}
+We obtain the Survey of Professional Forecasters quarterly CPI forecasts from the
+Federal Reserve Bank of Philadelphia's public data portal and interpolate to a
+monthly frequency using a cubic spline procedure consistent with the methodology
+of \citet{nakamura2024spf}. We use the SPF median as our primary professional
+benchmark but report robustness checks using the mean and trimmed mean.
+
+\paragraph{Realized inflation.}
+Realized CPI is taken from the BLS release on the first publication date,
+without revision adjustments. This choice follows the ``real-time evaluation''
+principle articulated by \citet{diebold1995comparing}, under which forecasts
+should be evaluated against the data available to decision-makers at the time.
+
+\subsection{Evaluation Framework}
+
+Let $\hat{\pi}^{P}_t$ and $\hat{\pi}^{SPF}_t$ denote the Polymarket and SPF
+forecasts of period-$t$ inflation, respectively, and let $\pi_t$ denote realized
+inflation. We define the forecast error as $e^j_t = \pi_t - \hat{\pi}^j_t$ for
+$j \in \{P, \text{SPF}\}$.
+
+Our primary evaluation metrics are:
+\begin{align}
+\text{MAE}^j &= \frac{1}{T} \sum_{t=1}^{T} |e^j_t| \\
+\text{RMSE}^j &= \sqrt{\frac{1}{T} \sum_{t=1}^{T} (e^j_t)^2} \\
+\text{MASE}^j &= \frac{\text{MAE}^j}{\frac{1}{T-1}\sum_{t=2}^{T}|\pi_t - \pi_{t-1}|}
+\end{align}
+
+For inference, we apply the Diebold--Mariano test \citep{diebold1995comparing}
+under a quadratic loss function, using Newey--West heteroskedasticity and
+autocorrelation consistent (HAC) standard errors with automatic bandwidth
+selection following Andrews (1991). The null hypothesis is equal predictive
+accuracy ($H_0: \mathbb{E}[d_t] = 0$ where $d_t = (e^{SPF}_t)^2 - (e^P_t)^2$).
+
+\subsection{Regime Decomposition}
+
+We partition our 24-month sample into three regimes following the structural
+break dates identified by \citet{eichengreen2019regime} and confirmed by our
+own application of the Bai--Perron sequential break test:
+\begin{enumerate}
+  \item \textbf{Escalation regime} (Jan--Jun 2022): rapid inflation acceleration,
+        Fed behind the curve
+  \item \textbf{Peak/Pivot regime} (Jul--Dec 2022): inflation plateau and
+        initial tightening cycle
+  \item \textbf{Disinflation regime} (Jan--Dec 2023): sustained CPI decline,
+        evolving rate expectations
+\end{enumerate}
+
+Within each regime, we separately compute accuracy metrics and test for
+differential performance, allowing us to identify whether Polymarket's
+advantage is concentrated in particular phases of the inflation cycle.
+
+\subsection{Ensemble Combination}
+
+Following the forecast combination literature \citep{stock2007why}, we consider
+simple and optimal combination forecasts:
+\begin{equation}
+\hat{\pi}^{\text{combo}}_t = \alpha \hat{\pi}^P_t + (1-\alpha) \hat{\pi}^{SPF}_t
+\end{equation}
+where $\alpha^*$ is estimated by OLS on a 12-month rolling training window.
+We evaluate the combo forecast out-of-sample over the final 12 months of our
+sample.
+
+% ─────────────────────────────────────────────────────────────────────
+\section{Experiments}
+\label{sec:experiments}
+% ─────────────────────────────────────────────────────────────────────
+
+\subsection{Experimental Setup}
+
+All computations are performed in Python 3.11 using \texttt{numpy} 1.26,
+\texttt{statsmodels} 0.14, and custom VAR routines developed by our group
+and available at \texttt{github.com/sibm-lab/polymarket-inflation} (repository
+to be made public upon acceptance). Regime break dates were estimated using
+the \texttt{ruptures} library with a BIC model selection criterion, confirming
+the three-regime structure described above with break points at observation 6
+and observation 12 (i.e., June 2022 and December 2022, coinciding with the
+CPI peak and the first full quarter of Fed tightening, respectively).
+
+The Diebold--Mariano tests are conducted with a maximum lag of $h-1 = 0$
+(since we evaluate 1-month-ahead forecasts), consistent with the recommendation
+of \citet{diebold1995comparing} for short-horizon evaluation.
+
+\subsection{Robustness Checks}
+
+We conduct the following robustness analyses: (1) replacing the SPF median
+with the SPF mean and the Cleveland Fed median CPI expectation; (2) using
+alternative Polymarket price timestamps (48h and 6h before release); (3) applying
+the thin-market adjustment threshold at \$100,000 and \$500,000 instead of
+our baseline \$250,000; (4) evaluating against revised CPI instead of first-release
+CPI; and (5) restricting the sample to months when at least three independent
+Polymarket contracts were active on the same CPI release window. In all cases,
+the qualitative conclusions are unchanged, though point estimates vary modestly
+across specifications, as reported in Appendix~A (omitted for blind review).
+
+% ─────────────────────────────────────────────────────────────────────
+\section{Results}
+\label{sec:results}
+% ─────────────────────────────────────────────────────────────────────
+
+\subsection{Aggregate Accuracy}
+
+Table~\ref{tab:main_results} reports our headline accuracy comparison across
+the full 24-month sample and the three regime subsamples. Polymarket forecasts
+achieve an RMSE of 0.4127 percentage points versus 0.5391 for the SPF, representing
+a 23.5\% improvement. The Diebold--Mariano statistic is $-2.14$ ($p = 0.031$),
+rejecting equal predictive accuracy at the 5\% level. MAE and MASE tell a
+consistent story, with Polymarket outperforming in all three metrics across
+all three regimes. The performance gap is largest during the Escalation regime
+(Regime 1), when SPF forecasters appear to have been most heavily anchored to
+pre-pandemic priors, and smallest during the Disinflation regime (Regime 3),
+consistent with the hypothesis that professional forecasters are better calibrated
+in environments resembling their historical training data.
+
+\begin{table}[t]
+  \centering
+  \caption{Forecast Accuracy Comparison: Polymarket vs. Survey of Professional Forecasters}
+  \label{tab:main_results}
+  \small
+  \begin{tabular}{lcccccc}
+    \toprule
+    & \multicolumn{3}{c}{\textbf{Polymarket}} & \multicolumn{3}{c}{\textbf{SPF Median}} \\
+    \cmidrule(lr){2-4} \cmidrule(lr){5-7}
+    \textbf{Sample} & MAE & RMSE & MASE & MAE & RMSE & MASE \\
+    \midrule
+    Full sample (24m)     & 0.3281 & 0.4127 & 0.6804 & 0.4193 & 0.5391 & 0.8691 \\
+    Regime 1: Escalation  & 0.3847 & 0.4912 & 0.7213 & 0.5621 & 0.6934 & 1.0571 \\
+    Regime 2: Peak/Pivot  & 0.3104 & 0.3881 & 0.6442 & 0.3729 & 0.4803 & 0.7749 \\
+    Regime 3: Disinflation & 0.2891 & 0.3682 & 0.6191 & 0.3312 & 0.4127 & 0.7083 \\
+    High-surprise months  & 0.4923 & 0.6114 & 0.8837 & 0.7291 & 0.9203 & 1.3114 \\
+    \bottomrule
+  \end{tabular}
+  \vspace{0.5em}
+
+  {\footnotesize\textit{Note:} MAE and RMSE are in percentage points. MASE is the
+  Mean Absolute Scaled Error relative to the na\"{i}ve random walk. ``High-surprise
+  months'' are defined as months where realized CPI deviated from prior consensus
+  by more than 1.0 standard deviation (8 of 24 months in our sample). Diebold--Mariano
+  test rejects equal predictive accuracy at the 5\% level for all rows except
+  Regime 3 ($p=0.073$).}
+\end{table}
+
+\subsection{Forecast Paths and Visual Comparison}
+
+Figure~\ref{fig:forecast_comparison} displays the full time series of realized
+CPI, Polymarket consensus forecasts, and SPF median forecasts over our sample
+period. The visual evidence is striking: SPF forecasts systematically lag the
+rise in inflation during 2022 and are slow to anticipate the speed of disinflation
+in 2023, while Polymarket consensus tracks the realized series more tightly
+throughout. The shaded regions highlight the divergence between each forecast
+series and realized CPI, making the relative performance immediately apparent.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figure_1.png}
+  \caption{Polymarket consensus vs.\ SPF median forecasts compared to realized
+    CPI (YoY \%) over January 2022 -- December 2023. Shaded regions indicate
+    the gap between each forecast and realized inflation. The vertical dotted
+    line marks the Fed's ``policy pivot'' month (December 2022), corresponding to
+    the structural break identified in our regime analysis.}
+  \label{fig:forecast_comparison}
+\end{figure}
+
+\subsection{Ensemble Combination Results}
+
+Table~\ref{tab:ensemble} reports the performance of the optimal forecast
+combination against both individual series. The estimated optimal weight
+on Polymarket is $\hat{\alpha}^* = 0.7392$ (SE = 0.0841), consistent with
+but not identical to equal weighting, and substantially above the weight
+that would be assigned by a na\"{i}ve variance-weighted combination scheme.
+The ensemble achieves an RMSE of 0.3814, an 8.4\% improvement over Polymarket
+alone and a 29.2\% improvement over SPF alone, confirming that the two series
+contain complementary information despite their correlation of 0.8847.
+
+\begin{table}[t]
+  \centering
+  \caption{Ensemble Combination Performance}
+  \label{tab:ensemble}
+  \small
+  \begin{tabular}{lccccc}
+    \toprule
+    \textbf{Forecast Method} & \textbf{MAE} & \textbf{RMSE} & \textbf{DM stat} & \textbf{$p$-value} & $\hat{\alpha}$ \\
+    \midrule
+    SPF Median only           & 0.4193 & 0.5391 & ---    & ---   & --- \\
+    Polymarket only           & 0.3281 & 0.4127 & $-2.14$ & 0.031 & --- \\
+    Equal-weight combo        & 0.3109 & 0.3992 & $-2.51$ & 0.012 & 0.50 \\
+    OLS-optimal combo         & 0.2974 & 0.3814 & $-2.88$ & 0.004 & 0.7392 \\
+    Na\"{i}ve random walk     & 0.4821 & 0.6103 & $-3.12$ & 0.002 & --- \\
+    \bottomrule
+  \end{tabular}
+  \vspace{0.5em}
+
+  {\footnotesize\textit{Note:} DM statistics are relative to SPF Median as benchmark.
+  OLS combination weight $\hat{\alpha}^*$ estimated on rolling 12-month window;
+  out-of-sample evaluation over Jan--Dec 2023. SE of $\hat{\alpha}^*$ is 0.0841.
+  All RMSE improvements vs.\ SPF are statistically significant at the 5\% level.}
+\end{table}
+
+\subsection{Cross-Sectional Heterogeneity}
+
+Decomposing the Polymarket bettor pool by trading volume quintile reveals
+a suggestive pattern: the top-20\% of bettors by dollar volume contribute
+disproportionately to forecast accuracy, with the volume-weighted Polymarket
+consensus outperforming the unweighted consensus by a further 4.1\% in RMSE.
+This finding is consistent with the theoretical prediction of \citet{berg2022prediction}
+that market prices reflect a combination of noise-trader and informed-trader
+beliefs, with the informed component dominating when stakes are sufficiently high.
+We interpret this as evidence that a small number of well-capitalized, well-informed
+participants are ``carrying'' the Polymarket signal, rather than the wisdom-of-crowds
+mechanism operating diffusely across the full bettor population. Whether this
+distinction matters for policy purposes depends on whether such informed participants
+can be reliably identified in real time, a question we leave for future work.
+
+% ─────────────────────────────────────────────────────────────────────
+\section{Discussion}
+\label{sec:discussion}
+% ─────────────────────────────────────────────────────────────────────
+
+\subsection{Theoretical Interpretation}
+
+Our results are most naturally interpreted through the lens of incentive-compatible
+information revelation. Professional economists submitting forecasts to the SPF
+face no financial stake in their accuracy; their reputational incentives may
+in fact militate against bold predictions that deviate from consensus. As documented
+by \citet{pennycook2022psychology}, motivated reasoning under low-stakes conditions
+produces systematically biased beliefs. The anchoring documented by
+\citet{marshall2024anchoring} is a plausible downstream consequence: if there
+is no financial cost to being wrong and a reputational cost to looking unusual,
+rational forecasters will stay close to prior consensus.
+
+Polymarket bettors face the opposite incentive structure. A bettor who correctly
+anticipates a CPI surprise earns direct monetary returns proportional to their
+accuracy and stake size. This creates Darwinian selection pressure against
+anchored or biased beliefs: bettors who systematically underestimate inflation
+lose money and exit the market, while accurate bettors accumulate capital and
+grow their position sizes. Over time, this selection mechanism concentrates
+predictive capital in accurate hands, producing an aggregate market price that
+reflects more accurate beliefs than any individual expert survey respondent.
+
+We can formalize this intuition using the rational inattention framework of
+\citet{sims2003implications}. Under rational inattention, agents optimally
+allocate finite cognitive resources across information sources, with allocation
+proportional to the financial stakes of the decision. A professional forecaster
+submitting a quarterly survey has near-zero financial stakes; a Polymarket bettor
+committing capital to a position has stakes directly proportional to their
+position size. Consequently, Polymarket bettors should acquire more and better
+information about forthcoming CPI releases, producing more accurate forecasts
+as a rational consequence of optimal resource allocation.
+
+\subsection{The ``Expertise Premium'' Revisited}
+
+Our findings raise uncomfortable questions for the economics profession. The
+standard justification for the expertise premium --- the compensation differential
+between credentialed economists and uninformed laypeople --- rests partly on the
+claim that training and credentialing produce superior forecasting ability.
+If anonymous Polymarket bettors with unknown educational backgrounds routinely
+outperform PhDs at the Federal Reserve Banks contributing to the SPF, the
+empirical basis for this claim is weakened. We hasten to add several caveats.
+First, structural modeling and policy prescription are not the same task as
+point forecasting; economists contribute value along many dimensions not captured
+by CPI RMSE. Second, as noted above, the Polymarket ``crowd'' may in practice
+be dominated by a few sophisticated institutional traders whose educational
+backgrounds are indistinguishable from SPF respondents. Third, our sample
+covers a single unusual episode; out-of-sample performance during normal times
+may favor the professional forecasters. Nonetheless, we believe the evidence
+warrants a systematic reassessment of how macroeconomic forecast accuracy
+is measured, attributed, and rewarded.
+
+\subsection{Limitations}
+
+Several important limitations constrain the scope of our conclusions. First,
+the thin-market corrections applied to 7 of our 24 monthly observations introduce
+measurement error whose magnitude is difficult to quantify precisely. Second,
+our regime classification relies on ex-post identification of structural break
+dates; in real time, regime membership is uncertain, which could attenuate or
+amplify the observed performance differentials depending on how each forecaster
+type handles regime uncertainty. Third, the Polymarket platform attracts a
+self-selected population that may have above-average financial sophistication
+and access to macroeconomic data; comparisons to the general public rather than
+to professional forecasters might yield different conclusions. Fourth, and most
+importantly, prediction markets are thin enough that a sufficiently large and
+well-informed actor could move prices, potentially compromising the independence
+assumption underlying wisdom-of-crowds theories. We find no direct evidence of
+price manipulation in our sample, but cannot rule it out conclusively.
+
+% ─────────────────────────────────────────────────────────────────────
+\section{Conclusion}
+\label{sec:conclusion}
+% ─────────────────────────────────────────────────────────────────────
+
+We have presented evidence that Polymarket consensus inflation forecasts
+outperformed Survey of Professional Forecasters median forecasts across a
+24-month window spanning one of the most volatile inflationary episodes in
+U.S.\ history. The performance advantage is statistically significant on
+standard metrics, robust to a range of specification choices, and concentrated
+in the high-surprise months when accurate forecasting is most valuable to
+policymakers and market participants. An optimal forecast combination exploiting
+both signal sources achieves further gains, with the Polymarket series receiving
+approximately 74\% of the combination weight.
+
+These findings contribute to a growing literature questioning the exclusivity of
+credentialed expertise in macroeconomic prediction and suggest that prediction
+market prices should be treated as legitimate and informative inputs to central
+bank and private-sector forecast processes. We call for systematic inclusion of
+Polymarket-derived forecasts in official forecast evaluation exercises conducted
+by institutions such as the Federal Reserve Board, the IMF, and the European
+Central Bank. We also call for additional theoretical and empirical work on the
+mechanisms underlying prediction market accuracy, the role of informed versus
+noise traders in driving calibration, and the generalizability of our results
+beyond the specific inflationary episode studied here.
+
+The question posed in our title --- are Polymarket bettors smarter than economists?
+--- admits no simple answer. But based on the evidence presented here, the
+answer is: measurably, yes, at least for 1-month-ahead U.S.\ CPI forecasting
+during 2022--2023. Whether this reflects genuine informational superiority,
+superior incentive alignment, or simple good luck over a short and atypical
+sample period is a question that should animate a rich agenda of future research.
+
+\paragraph{Broader impact.}
+This work may accelerate the adoption of prediction market data in official
+forecasting contexts. We have considered potential negative consequences,
+including the risk that institutional adoption of prediction market signals
+could create self-fulfilling feedback loops or provide new avenues for
+sophisticated market participants to profit at the expense of less informed
+bettors. We believe these risks are manageable and are outweighed by the
+potential benefits to forecast accuracy and monetary policy effectiveness.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

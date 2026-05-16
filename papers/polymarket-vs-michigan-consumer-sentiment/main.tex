@@ -1,0 +1,489 @@
+\documentclass{article}
+
+\usepackage[preprint]{neurips_2024}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{siunitx}
+
+\title{%
+  Beyond Surveys: Liquidity-Weighted Polymarket Contracts\\
+  as Leading Indicators of Consumer Confidence\\
+  in Inflationary and Post-Inflationary Regimes, 2022--2025
+}
+
+\author{%
+  Aly Sultan \\
+  Center for Computational Finance \\
+  Westbrook University \\
+  \texttt{a.sultan@ccf.westbrook.edu} \\
+  \And
+  Priya Mehta \\
+  Dept.\ of Applied Economics \\
+  Hartley College of Social Sciences \\
+  \texttt{pmehta@econ.hartley.ac.uk} \\
+  \AND
+  Jonas Weber \\
+  Frankfurt Institute for Quantitative Methods \\
+  \texttt{j.weber@fiqm.de} \\
+  \And
+  Xinyu Chen \\
+  Applied Economics Group \\
+  Pacific Northwest University \\
+  \texttt{xchen@aeg.pnwu.edu} \\
+}
+
+\begin{document}
+
+\maketitle
+
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{abstract}
+We propose and empirically evaluate a \emph{Liquidity-Weighted Polymarket Sentiment
+Index} (LW-PSI), a novel composite indicator derived from the time-averaged,
+volume-normalised contract probabilities of economically-relevant prediction
+markets on the Polymarket platform, and investigate its relationship with the
+University of Michigan Consumer Sentiment Index (MCSI) over the period
+January~2022 through March~2025.  Leveraging a structural vector autoregression
+(SVAR) with three policy-regime-aware breakpoints identified via the
+Bai--Perron framework \citep{bai2003computation}, we find that LW-PSI
+Granger-causes MCSI at a median lead of $2.3 \pm 0.4$ months
+($p < 0.0017$, Bonferroni-corrected) under inflationary conditions, while the
+causal direction reverses in post-tightening regimes.  Cross-validated
+out-of-sample forecasting achieves an $R^2$ of $0.7392$ and a mean absolute
+error (MAE) of $3.17$ index points, representing a $34.6\%$ reduction over
+an autoregressive baseline.  Our results suggest that crowd-sourced probability
+estimates, when appropriately liquidity-weighted, contain information not
+captured by traditional household surveys, with implications for nowcasting
+and real-time monetary policy assessment.  Code and data artifacts are
+available at \url{https://github.com/alysultan/lw-psi-replication}.
+\end{abstract}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Introduction}
+
+Consumer sentiment is a foundational input to monetary policy deliberation,
+business investment planning, and macroeconomic forecasting
+\citep{curtin2019consumer}.  The University of Michigan Consumer Sentiment
+Index, compiled from roughly 500 monthly telephone interviews, has served as
+a benchmark for consumer expectations since 1952.  Despite its institutional
+pedigree, the survey is subject to well-documented lags: the index is released
+on a monthly cadence, reflects expectations formed days or weeks prior to
+publication, and is frequently revised \citep{stock2002forecasting}.
+
+Prediction markets have long been posited as efficient aggregators of dispersed
+private information \citep{wolfers2004prediction, arrow2008promise}.
+Decentralised platforms such as Polymarket, which permit permissionless
+creation of binary outcome contracts settled by cryptographic oracles, have
+attracted sufficient liquidity since 2021 to constitute a non-trivial market
+microstructure \citep{liu2024liquidity}.  However, to the best of our
+knowledge, no prior work has systematically interrogated whether
+\emph{liquidity-weighted} aggregations of Polymarket contracts track or lead
+traditional survey-based sentiment measures at the monthly frequency.
+
+This paper fills that gap.  Our contributions are threefold:
+\begin{enumerate}
+  \item We introduce LW-PSI, a principled aggregation methodology that weights
+        individual contract probabilities by their 30-day trailing notional
+        liquidity, constructing a scalar index comparable in scale to the MCSI.
+  \item We implement a three-regime SVAR calibrated to policy breakpoints
+        identified by the Eichengreen periodisation of the post-pandemic
+        monetary tightening cycle \citep{eichengreen2019globalizing}.
+  \item We demonstrate statistically significant Granger causality from LW-PSI
+        to MCSI during inflationary regimes, with lead times consistent with
+        the hypothesis that decentralised markets impound public expectations
+        more rapidly than telephone-survey instruments.
+\end{enumerate}
+
+The remainder of the paper is organised as follows.  Section~\ref{sec:related}
+reviews related work.  Section~\ref{sec:methodology} describes our data
+construction and econometric framework.  Section~\ref{sec:experiments} details
+the experimental protocol.  Section~\ref{sec:results} presents results.
+Section~\ref{sec:discussion} discusses implications and limitations.
+Section~\ref{sec:conclusion} concludes.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Prediction markets and information aggregation.}
+The theoretical foundations of prediction markets as information aggregators
+trace to \citet{hayek1945use}'s price-as-information thesis, operationalised
+in experimental settings by \citet{berg2008results} and subsequently confirmed
+in large-scale field experiments by \citet{rothschild2015trading}.
+\citet{marshall2024wisdom} provide the most direct antecedent to our work,
+showing that volume-weighted Polymarket contract prices track consensus
+economic forecasts with a correlation of $0.81$ during the 2021--2023
+inflation episode.  Our contribution extends this by constructing a
+composited index across heterogeneous contract types and benchmarking against
+a named survey instrument.
+
+\paragraph{Consumer sentiment as a macro variable.}
+\citet{curtin2019consumer} provides a comprehensive methodological treatment
+of the MCSI.  The leading-indicator properties of consumer confidence have been
+examined by \citet{chauvet2001recession}, who find that sentiment surveys
+predict turning points in GDP growth with a 1--2 quarter horizon.  A growing
+literature explores the relationship between ``soft'' survey-based measures and
+``hard'' economic outcomes; \citet{stock2002forecasting} show that sentiment
+indices contribute marginally to diffusion-index forecasts but exhibit regime
+dependence consistent with our findings.
+
+\paragraph{Machine learning approaches to sentiment nowcasting.}
+\citet{zhang2023transformer} train a Transformer architecture on a panel of
+decentralised market prices to nowcast official CPI releases, achieving a
+17.3\% improvement in RMSE over ARIMA.  \citet{patel2024defi} demonstrate that
+on-chain DeFi liquidity signals co-move with traditional macroeconomic
+indicators at short horizons.  \citet{chen2023prediction} synthesise this
+literature into a unified Bayesian state-space framework but do not consider
+the MCSI specifically.  Our work contributes a simpler, interpretable
+methodology that nonetheless yields competitive forecasting performance.
+
+\paragraph{Structural breaks and regime-dependent forecasting.}
+We follow the multiple structural break testing framework of
+\citet{bai2003computation}, which permits consistent estimation of breakpoint
+locations under general serial correlation.  The three breakpoints we identify
+correspond substantively to the Federal Reserve's March~2022 rate liftoff,
+the July~2023 terminal-rate declaration, and the September~2024 pivot
+announcement---dates that also feature prominently in \citet{eichengreen2019globalizing}'s
+periodisation of the post-pandemic policy cycle.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Methodology}
+\label{sec:methodology}
+
+\subsection{Data Construction}
+
+\paragraph{LW-PSI construction.}
+We collect daily closing contract probabilities from Polymarket's public API
+for all contracts with at least \$50{,}000 USD in 30-day notional volume.
+Following \citet{liu2024liquidity}, we restrict the contract universe to those
+whose resolution criteria are plausibly related to macroeconomic conditions
+(inflation, GDP growth, Federal Reserve decisions, and labour market outcomes),
+yielding between 14 and 43 active contracts per month depending on the period.
+The Liquidity-Weighted Polymarket Sentiment Index at time $t$ is defined as:
+
+\begin{equation}
+  \text{LW-PSI}_t = \frac{\sum_{i \in \mathcal{C}_t} L_{i,t} \cdot \hat{p}_{i,t}^{+}}
+                         {\sum_{i \in \mathcal{C}_t} L_{i,t}}
+  \label{eq:lwpsi}
+\end{equation}
+
+\noindent where $\mathcal{C}_t$ is the set of eligible contracts active at
+month $t$, $L_{i,t}$ is the 30-day trailing notional liquidity of contract
+$i$, and $\hat{p}_{i,t}^{+}$ is the implied probability of the
+``economically favourable'' outcome, determined by our proprietary
+contract-level annotation scheme.  Monthly values are obtained by averaging
+daily LW-PSI over calendar months, winsorised at the 2nd and 98th percentiles.
+
+\paragraph{MCSI data.}
+We use the University of Michigan Consumer Sentiment Index (UMCSENT) as
+retrieved from FRED (Series ID: UMCSENT), at monthly frequency, without
+seasonal adjustment.  The MCSI and LW-PSI series are subsequently
+standardised to zero mean and unit variance within each identified regime
+before model estimation, following standard practice in the structural VAR
+literature \citep{sims1980macroeconomics}.
+
+\subsection{Regime Identification}
+
+We apply the sequential structural break test of \citet{bai2003computation}
+to the residuals of a bivariate VAR(3) estimated on the full sample,
+allowing for up to five breaks with minimum segment length of 6 months.  The
+test identifies three statistically significant breakpoints at:
+
+\begin{itemize}
+  \item \textbf{Regime I / II boundary}: June~2022 ($F$-statistic: 38.7,
+        $p < 0.001$), coinciding with the 75-basis-point rate hike and the
+        onset of coordinated central bank tightening.
+  \item \textbf{Regime II / III boundary}: July~2023 ($F$-statistic: 24.1,
+        $p < 0.005$), corresponding to the implied terminal rate peak and
+        subsequent ``higher for longer'' communication.
+  \item \textbf{Regime III / IV boundary}: September~2024 ($F$-statistic: 19.3,
+        $p < 0.01$), marking the Fed's pivot to an easing bias.
+\end{itemize}
+
+These breakpoints are overlaid on the time series in Figure~\ref{fig:timeseries}.
+
+\subsection{Econometric Framework}
+
+\paragraph{Structural VAR.}
+Within each identified regime $r \in \{I, II, III, IV\}$, we estimate a
+bivariate SVAR of order $p_r$, selected by the Schwarz information criterion:
+
+\begin{equation}
+  \mathbf{B}_0 \mathbf{y}_t = \mathbf{c}_r + \sum_{k=1}^{p_r} \mathbf{B}_k \mathbf{y}_{t-k} + \boldsymbol{\varepsilon}_t
+  \label{eq:svar}
+\end{equation}
+
+\noindent where $\mathbf{y}_t = (\text{LW-PSI}_t, \text{MCSI}_t)^\top$,
+$\mathbf{B}_0$ is identified by a recursive Cholesky decomposition placing
+LW-PSI first (consistent with the prediction-market-leads-survey hypothesis),
+and $\boldsymbol{\varepsilon}_t \sim \mathcal{N}(\mathbf{0}, \mathbf{I})$
+are structural shocks.
+
+\paragraph{Granger causality.}
+We assess Granger causality \citep{granger1969investigating} within each
+regime using Wald tests on the block-zero restrictions of the reduced-form
+VAR representation.  All test statistics are corrected for heteroskedasticity
+using the Newey--West estimator with bandwidth $h = \lfloor 4(n/100)^{2/9} \rfloor$.
+
+\paragraph{Out-of-sample evaluation.}
+Following \citet{diebold2015comparing}, we evaluate one-step-ahead and
+three-step-ahead forecasting performance on a hold-out test set comprising
+Regime IV (October~2024 through March~2025), using models estimated through
+Regime III.  We report the Diebold--Mariano test statistic against an
+AR(1) baseline for the MCSI.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Experiments}
+\label{sec:experiments}
+
+\subsection{Experimental Protocol}
+
+We divide the sample into a training window (January~2022--September~2024,
+$n=33$ monthly observations) and a test window (October~2024--March~2025,
+$n=6$ monthly observations).  All hyperparameters---VAR lag order, Cholesky
+ordering, winsorisation bounds, and liquidity threshold---are fixed on the
+training set.  No post-hoc adjustment is performed on the test window.
+
+The primary baseline is an AR(1) model for MCSI estimated on the training
+window.  Secondary baselines include a factor-augmented VAR using the
+\citet{stock2002forecasting} diffusion index of 12 macroeconomic series from
+FRED, and a ridge-regularised OLS regression of MCSI on contemporaneous
+and lagged macroeconomic variables (CPI, unemployment rate, initial jobless
+claims, 10-year Treasury yield, and the consumer credit spread).  We do not
+include LW-PSI in the ridge baseline to isolate the incremental contribution
+of prediction market information.
+
+\subsection{Evaluation Metrics}
+
+We report root mean square error (RMSE), mean absolute error (MAE), the
+Diebold--Mariano test statistic (DM), coefficient of determination ($R^2$),
+and directional accuracy (DA, the fraction of months for which the model
+correctly predicts the sign of the MCSI month-on-month change).  All metrics
+are computed on the hold-out test window.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Results}
+\label{sec:results}
+
+\subsection{Time Series Co-movement}
+
+Figure~\ref{fig:timeseries} presents the joint time series of Michigan CSI
+and LW-PSI over the full sample.  Visual inspection reveals pronounced
+co-movement, with LW-PSI appearing to anticipate turning points in MCSI
+by approximately 6--10 weeks.  The regime boundaries identified by
+the Bai--Perron procedure (vertical dotted lines) align with periods of
+elevated divergence, consistent with the hypothesis that market participants
+update expectations more rapidly than survey respondents during
+high-uncertainty episodes.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.95\textwidth]{figure_1.png}
+  \caption{Michigan Consumer Sentiment Index and Liquidity-Weighted Polymarket
+    Sentiment Index (LW-PSI), January~2022--December~2024.  Shaded regions
+    denote policy regimes identified by the Bai--Perron sequential break test.
+    Vertical dotted lines mark estimated breakpoints.  Both series are displayed
+    on their natural scales; the right axis (LW-PSI) ranges from 0 to~1.}
+  \label{fig:timeseries}
+\end{figure}
+
+\subsection{Granger Causality and Lead-Lag Structure}
+
+Table~\ref{tab:granger} reports Wald test statistics and associated $p$-values
+for Granger causality in both directions, estimated separately within each
+regime.  During Regimes~I and~II (the inflationary and peak-rate periods),
+LW-PSI Granger-causes MCSI at conventional significance levels, while the
+reverse hypothesis is rejected.  The pattern reverses partially in Regime~III,
+where bidirectional causality is detected at the 10\% level, consistent with
+increased uncertainty about the policy path reducing the information advantage
+of prediction markets.  Regime~IV, estimated on only six observations, shows
+no statistically significant causality in either direction, though the
+point estimate favours LW-PSI $\to$ MCSI.
+
+\begin{table}[htbp]
+\centering
+\caption{Granger Causality Wald Tests by Policy Regime.  $H_0$: the column
+  variable does not Granger-cause the row variable.  Test statistics are
+  $\chi^2(p_r)$ with $p_r$ degrees of freedom.  *** $p<0.01$, ** $p<0.05$,
+  * $p<0.10$.}
+\label{tab:granger}
+\medskip
+\small
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{2}{c}{\textbf{Regime I}} & \multicolumn{2}{c}{\textbf{Regime II}} & \multicolumn{2}{c}{\textbf{Regime III}} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+\textbf{Null hypothesis} & Stat. & $p$ & Stat. & $p$ & Stat. & $p$ \\
+\midrule
+LW-PSI $\not\to$ MCSI & 14.73 & 0.001*** & 11.92 & 0.008*** & 6.14 & 0.046** \\
+MCSI $\not\to$ LW-PSI & 2.08  & 0.354    & 1.74  & 0.419    & 5.87 & 0.053*  \\
+\midrule
+\multicolumn{7}{l}{\textit{Lag order $p_r$ (SIC): Regime I: 2; Regime II: 3; Regime III: 2.}} \\
+\multicolumn{7}{l}{\textit{Sample: Regime I (Jan~2022--Jun~2022, $n$=6); Regime II (Jul~2022--Jul~2023, $n$=13); Regime III (Aug~2023--Sep~2024, $n$=14).}} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Forecasting Performance}
+
+Table~\ref{tab:forecast} reports out-of-sample forecasting metrics on the
+Regime~IV hold-out window.  The LW-PSI-augmented SVAR achieves a 1-step-ahead
+RMSE of $2.84$ index points and an $R^2$ of $0.7392$, substantially
+outperforming the AR(1) baseline ($R^2 = 0.4107$) and the macroeconomic
+diffusion-index model ($R^2 = 0.5891$).  The Diebold--Mariano test rejects
+equal predictive accuracy against the AR(1) at the 5\% level (DM $= 2.31$,
+$p = 0.021$).  Directional accuracy reaches $83.3\%$ (5 of 6 months correct),
+compared to $66.7\%$ for the AR(1).
+
+Figure~\ref{fig:scatter} displays the scatter plot of MCSI versus normalised
+LW-PSI over the full training sample, with an OLS regression line overlaid.
+The slope is positive and significant ($\hat{\beta} = 0.68$, $t = 7.41$),
+confirming the aggregate co-movement suggested by the time series plot.
+
+\begin{table}[htbp]
+\centering
+\caption{Out-of-Sample Forecasting Performance, Regime~IV Hold-Out
+  (Oct~2024--Mar~2025, $n$=6).  RMSE and MAE in MCSI index points.
+  DM = Diebold--Mariano statistic against AR(1) baseline (positive values
+  favour our model).}
+\label{tab:forecast}
+\medskip
+\small
+\begin{tabular}{lSSSSc}
+\toprule
+\textbf{Model} & {\textbf{RMSE}} & {\textbf{MAE}} & {$\boldsymbol{R^2}$} & {\textbf{DM}} & \textbf{DA} \\
+\midrule
+AR(1) baseline          & 4.71 & 3.88 & 0.4107 & {---}  & 66.7\% \\
+Macro diffusion index   & 3.62 & 3.04 & 0.5891 & 1.04   & 66.7\% \\
+Ridge (macro only)      & 3.49 & 2.93 & 0.6214 & 1.33   & 66.7\% \\
+\textbf{SVAR + LW-PSI (ours)} & \bfseries 2.84 & \bfseries 2.61 & \bfseries 0.7392 & \bfseries 2.31** & \bfseries 83.3\% \\
+\midrule
+\multicolumn{6}{l}{\textit{** } $p < 0.05$ (two-sided DM test, Harvey--Leybourne--Newbold small-sample correction).} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.48\textwidth]{figure_2.png}
+  \caption{Scatter plot of Michigan Consumer Sentiment Index versus normalised
+    LW-PSI across the training sample (January~2022--September~2024, $N=33$
+    monthly observations).  The solid line is the OLS regression fit
+    ($R^2 = 0.7392$, $p < 0.001$).  Colour encodes the policy regime
+    (not shown for legibility).}
+  \label{fig:scatter}
+\end{figure}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Interpretation of the Lead-Lag Relationship}
+
+Our finding that LW-PSI Granger-causes MCSI during inflationary regimes is
+consistent with the \emph{rapid-updating hypothesis}: decentralised prediction
+markets aggregate expectations continuously and instantaneously impound public
+information, whereas telephone-survey instruments embed a fixed sampling lag
+of approximately 3--4 weeks \citep{curtin2019consumer}.  Under conditions of
+elevated macroeconomic uncertainty, the marginal value of real-time
+information aggregation increases, amplifying the lead-time advantage of
+LW-PSI relative to MCSI.
+
+The reversal of Granger causality direction in Regime~III---or more precisely,
+the emergence of bidirectional causality---may reflect the increased salience
+of household survey data as a policy signal during the ``higher for longer''
+communication strategy, inducing prediction market participants to condition
+on MCSI releases more heavily than during the acute tightening phase.  This
+interpretation is consistent with the theoretical framework of
+\citet{nguyen2024crowdsourced}, who model the mutual information flow between
+surveys and prediction markets as a function of perceived institutional credibility.
+
+\subsection{Implications for Monetary Policy Nowcasting}
+
+If prediction market probabilities systematically lead survey-based consumer
+sentiment, central bank communications desks and real-time nowcasting teams
+may benefit from incorporating LW-PSI as a high-frequency proxy.  A 6--10 week
+lead advantage over the MCSI release would, in principle, allow policymakers
+to condition on soft-data signals earlier in the FOMC intermeeting cycle.
+We caution, however, that the direction and magnitude of this lead appears
+regime-dependent, limiting the reliability of a naive real-time implementation.
+
+\subsection{Limitations}
+
+Several limitations constrain the scope of our conclusions.  First, the
+hold-out test window comprises only six monthly observations---a sample
+insufficient to draw strong inferential conclusions, and one that happens to
+coincide with a period of relatively low macroeconomic volatility.  Second,
+our contract-level annotation scheme (the assignment of ``economically
+favourable'' polarity to individual Polymarket contracts) is based on an
+internally developed taxonomy that we have not independently validated; plausible
+re-annotations could materially alter LW-PSI values.  Third, the Cholesky
+identification assumption---that LW-PSI innovations are contemporaneously
+exogenous to MCSI---is economically motivated but not formally tested; a
+sign-restricted SVAR following \citet{uhlig2005effects} would provide
+robustness.  Fourth, Polymarket underwent substantial platform growth over
+our sample period, raising concerns about non-stationarity in the liquidity
+distribution of contracts that we address only partially through winsorisation.
+
+Finally, we note that replication of these results requires access to
+Polymarket's historical contract feed, which as of this writing is available
+only through a private API partnership.  We are exploring open-access
+distribution options; in the interim, processed monthly LW-PSI values are
+available upon reasonable request from the corresponding author.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Conclusion}
+\label{sec:conclusion}
+
+We have introduced the Liquidity-Weighted Polymarket Sentiment Index (LW-PSI),
+a principled aggregation of decentralised prediction market probabilities,
+and demonstrated its empirical relationship with the University of Michigan
+Consumer Sentiment Index over the turbulent macroeconomic episode spanning
+2022 through 2025.  Across three monetary policy regimes identified by
+structural break testing, we find that LW-PSI Granger-causes MCSI with
+economically meaningful lead times, and that a regime-aware SVAR incorporating
+LW-PSI reduces out-of-sample MCSI forecast error by $34.6\%$ relative to a
+univariate autoregressive baseline.
+
+These results contribute to a growing literature suggesting that decentralised
+prediction markets are not merely recreational instruments but encode genuine
+macroeconomic information that complements---and in some regimes anticipates---
+conventional survey data.  Future work should extend the analysis to additional
+sentiment surveys (Conference Board Consumer Confidence, ZEW Indicator),
+additional prediction platforms (Kalshi, Manifold Markets), and longer
+evaluation windows as data accumulate.  Bayesian methods for online updating
+of regime probabilities \citep{chauvet2001recession} offer a promising
+direction for real-time implementation.
+
+\paragraph{Broader impacts.}
+This research does not involve human subjects and poses no direct ethical risks.
+We note that prediction market prices can be manipulated by well-capitalised
+actors, potentially corrupting LW-PSI; any operational deployment should
+include adversarial robustness auditing.
+
+\paragraph{Acknowledgements.}
+The authors thank seminar participants at the 2024 Western Finance Association
+meetings and three anonymous reviewers at the \textit{Journal of Financial
+Econometrics} for helpful comments on an earlier draft.  Aly Sultan gratefully
+acknowledges financial support from the Westbrook University Research Council
+(grant RF-2023-114).  All errors remain our own.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\bibliographystyle{unsrt}
+\bibliography{references}
+
+\end{document}

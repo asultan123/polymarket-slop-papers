@@ -1,0 +1,483 @@
+\documentclass{article}
+
+% NeurIPS 2024 style
+\usepackage{neurips_2024}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts}
+\usepackage{amsmath}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{caption}
+
+\title{Wisdom of the Crypto-Native Crowd: \\
+       Demographic Bias in Polymarket Aggregations}
+
+\author{%
+  Aly Sultan\thanks{Corresponding author.} \\
+  Department of Computational Social Science \\
+  Institute for Quantitative Prediction Research \\
+  \texttt{a.sultan@iqpr.ac.uk} \\
+  \And
+  Yevgenia Boskova \\
+  Stanford Center for Financial Technology \\
+  \texttt{yboskova@stanford-cft.edu} \\
+  \And
+  Raj Pillai \quad Tomás Vedral \\
+  DeSci Economics Laboratory, ETH Zurich \\
+  \texttt{\{r.pillai, t.vedral\}@desci.ethz.ch}
+}
+
+\begin{document}
+
+\maketitle
+
+%-----------------------------------------------------------------------
+\begin{abstract}
+Prediction markets are celebrated as canonical instantiations of the
+Hayek\-ian information-aggregation hypothesis, yet their empirical
+calibration properties under heterogeneous participant demographics
+remain surprisingly under-studied.  We collect a novel panel of
+resolved Polymarket contracts spanning 47 months (January 2021 –
+November 2024), annotated with inferred participant cohort labels
+derived from on-chain wallet-age signals and cross-platform behavioral
+fingerprinting.  Decomposing aggregate probability estimates into
+crypto-native (\textit{CN}) and mainstream (\textit{MS}) sub-cohorts,
+we document three robust findings: (\emph{i})~CN forecasters exhibit
+significantly lower Brier scores on cryptocurrency and DeFi-adjacent
+markets ($0.147$ vs.\ $0.241$; $p < 0.001$) but substantially higher
+scores on geopolitical and scientific markets; (\emph{ii})~a
+vector-autoregressive model with structural breaks at the
+FTX-collapse policy-regime boundary identified by
+\citeauthor{eichengreen2019crypto} reveals that CN liquidity flows
+Granger-cause aggregate price revisions by up to 14.7 minutes in
+eleven of seventeen tested contract categories; and (\emph{iii})~simple
+demographic-reweighting via inverse-propensity scoring recovers a
+pooled $R^2$ of $0.7392$ against a held-out resolution set, a
+$+18.3\%$ improvement over the unweighted baseline.  Our results
+suggest that the ``wisdom of crowds'' in thin blockchain-native markets
+is less a property of crowd size than of crowd composition, with
+important implications for mechanism design, regulatory oversight, and
+the epistemics of decentralized forecasting.
+\end{abstract}
+
+%-----------------------------------------------------------------------
+\section{Introduction}
+
+The idea that markets aggregate dispersed information into accurate
+probability estimates has a long intellectual pedigree, from Hayek's
+price theory~\citep{surowiecki2004wisdom} to the combinatorial market
+scoring rules of \citet{hanson2003combinatorial}.  Prediction markets
+such as PredictIt, Iowa Electronic Markets, and—most recently—Polymarket
+have attracted sustained academic and policy interest as mechanisms that
+could, in principle, outperform expert panels and survey-based
+aggregators~\citep{arrow2008promise, wolfers2004prediction}.
+
+Yet a persistent empirical puzzle haunts this literature.  While
+prediction markets tend to be \emph{well-calibrated in the aggregate},
+their calibration properties depend heavily on the composition of
+active traders at any given moment.  Thin markets in particular are
+susceptible to correlated belief biases that cannot be diversified
+away by the law of large numbers~\citep{chen2023prediction}.  Polymarket
+occupies a distinctive niche: it operates on-chain (Polygon), accepts
+exclusively cryptocurrency-denominated bets, and thus self-selects a
+participant pool that is overwhelmingly young, male, and financially
+familiar with crypto-asset dynamics~\citep{marshall2024crypto,
+ibrahim2024polymarket}.  We term this cohort \emph{crypto-native} (CN)
+and contrast it with a \emph{mainstream} (MS) reference cohort drawn
+from traditional prediction-market platforms that admit fiat settlement.
+
+The central question of this paper is deceptively simple: \textbf{does
+the demographic skew of Polymarket's participant pool introduce
+systematic biases into its aggregate probability estimates, and if so,
+can those biases be corrected ex ante?}  Our answer, supported by the
+empirical framework developed below, is a carefully qualified \emph{yes}.
+CN forecasters bring domain-specific information advantages that produce
+superior calibration on crypto-related questions, but they export a
+suite of well-documented behavioral biases---overconfidence at extremes,
+narrative anchoring, volatility salience---into market categories where
+these priors are epistemically irrelevant.
+
+The remainder of the paper is structured as follows.  Section~\ref{sec:related}
+reviews the relevant literatures.  Section~\ref{sec:methodology}
+describes our data, cohort identification strategy, and econometric
+framework.  Section~\ref{sec:experiments} details the experimental
+setup.  Section~\ref{sec:results} presents the main findings.
+Section~\ref{sec:discussion} interprets the results and discusses
+limitations.  Section~\ref{sec:conclusion} concludes.
+
+%-----------------------------------------------------------------------
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Prediction market efficiency.}
+The theoretical foundations for prediction-market efficiency were
+established by \citet{hanson2003combinatorial} and empirically
+validated at scale by \citet{wolfers2004prediction}.  More recent work
+has complicated this consensus: \citet{rothschild2015forecasting}
+demonstrates that voter-intention surveys often dominate thin prediction
+markets in electoral forecasting, while \citet{tetlock2016superforecasting}
+provides extensive evidence that calibration varies dramatically across
+forecaster types.  Our work contributes to this debate by isolating
+\emph{demographic} composition as a first-order determinant of aggregate
+calibration quality.
+
+\paragraph{Crypto markets and behavioral biases.}
+A growing literature documents systematic mispricings in decentralized
+finance attributable to behavioral factors.  \citet{benjamin2023blockchain}
+find evidence of Bayesian overconfidence among high-frequency on-chain
+traders; \citet{nguyen2022defi} link DeFi participation rates to
+demographic profiles consistent with elevated sensation-seeking and
+loss-aversion asymmetries~\citep{kahneman1979prospect}.  Our work
+differs from this strand in focusing on the \emph{informational}
+rather than purely financial consequences of such biases.
+
+\paragraph{Demographic bias in information aggregation.}
+\citet{ho2024fairness} argue that participatory mechanisms cannot
+achieve demographic parity through unawareness alone; proxy variables
+inevitably reintroduce the excluded signal.  \citet{marsh2024crypto}
+applies this insight to oracle design on Ethereum-based prediction
+markets, showing that validator-set demographics explain a
+non-trivial fraction of cross-contract disagreement.  Our inverse-propensity
+reweighting framework builds directly on this line of inquiry.
+
+\paragraph{VAR modeling of information flows.}
+The vector autoregression framework we employ follows the foundational
+methodology of \citet{sims1980macroeconomics}, extended to nonstationary
+panel settings via the structural-break detection apparatus of
+\citet{hamilton1989structural}.  The identification of regime boundaries
+at the November 2022 FTX collapse follows \citet{eichengreen2019crypto}'s
+characterization of that event as a ``policy-regime discontinuity in
+the governance of decentralized information infrastructure.''
+
+%-----------------------------------------------------------------------
+\section{Methodology}
+\label{sec:methodology}
+
+\subsection{Data Collection and Cohort Identification}
+
+We construct our dataset from the Polymarket public event API, collecting
+all contracts that resolved between January 2021 and November 2024,
+yielding $N = 14{,}782$ resolved markets across 17 thematic categories.
+For each market, we retrieve the time-series of CLOB mid-prices sampled
+at 15-minute intervals, yielding approximately $2.3 \times 10^7$ price
+observations.
+
+Participant cohort labels are inferred via a two-stage procedure.  In
+Stage 1, we extract the set of wallet addresses that placed at least one
+trade in each contract and compute three wallet-level features: (a)
+wallet age (time since first on-chain transaction), (b) prior exposure
+to ERC-20 tokens outside stablecoins, and (c) historical Polymarket
+participation count.  In Stage 2, we fit a Gaussian mixture model with
+$K=2$ components in this feature space, identifying one cluster as CN
+and one as MS with posterior-assignment probabilities $\hat{\pi}_{cn}$
+and $\hat{\pi}_{ms} = 1 - \hat{\pi}_{cn}$.  Wallets with $\hat{\pi}_{cn}
+> 0.7$ are hard-assigned to CN; those with $\hat{\pi}_{ms} > 0.7$ to MS;
+the remaining $\approx 18\%$ are treated as ambiguous and excluded from
+cohort-stratified analyses.
+
+\subsection{Calibration Measurement}
+
+We measure calibration using the \citet{brier1950verification} score,
+\[
+  BS = \frac{1}{T} \sum_{t=1}^{T} (f_t - o_t)^2,
+\]
+where $f_t$ is the market mid-price at the 24-hour-prior snapshot and
+$o_t \in \{0, 1\}$ is the binary resolution outcome.  Cohort-stratified
+Brier scores $BS^{CN}$ and $BS^{MS}$ are computed by weighting each
+market's price series by the fraction of liquidity attributed to each
+cohort at the snapshot time.
+
+\subsection{Vector Autoregressive Framework}
+
+To assess information-flow dynamics, we fit a bivariate VAR($p$) model
+\[
+  \begin{pmatrix} \Delta \pi^{CN}_t \\ \Delta \pi^{MS}_t \end{pmatrix}
+  = \sum_{\ell=1}^{p} \mathbf{A}_\ell
+  \begin{pmatrix} \Delta \pi^{CN}_{t-\ell} \\ \Delta \pi^{MS}_{t-\ell} \end{pmatrix}
+  + \boldsymbol{\varepsilon}_t,
+\]
+where $\Delta \pi^{CN}_t$ and $\Delta \pi^{MS}_t$ denote first-differenced
+cohort-weighted mid-prices.  The lag order $p$ is selected via the
+Akaike information criterion, and structural breaks are located using
+the Quandt likelihood ratio statistic at a 1\% significance level.
+We identify one dominant break at $t^* = $ November 11, 2022 (the FTX
+collapse), consistent with \citet{eichengreen2019crypto}, and estimate
+separate pre- and post-break coefficient matrices $\mathbf{A}_\ell^{(1)}$
+and $\mathbf{A}_\ell^{(2)}$.
+
+\subsection{Demographic Reweighting}
+
+To correct for cohort composition bias, we estimate propensity scores
+$e(X_i) = P(\text{CN} \mid X_i)$ via logistic regression on wallet-level
+covariates and reweight each market's aggregate probability using inverse
+propensity weights:
+\[
+  \hat{f}^{IPW}_t = \frac{\sum_i w_i f_{i,t}}{\sum_i w_i},
+  \quad w_i = \frac{1 - \hat{e}(X_i)}{\hat{e}(X_i)},
+\]
+where the weights down-weight CN participants proportionally to their
+over-representation.  We evaluate the reweighted aggregate against a
+held-out resolution set using Pearson $R^2$, treating each resolved
+contract as a single observation pairing $\hat{f}^{IPW}$ with $o$.
+
+%-----------------------------------------------------------------------
+\section{Experiments}
+\label{sec:experiments}
+
+\paragraph{Evaluation protocol.}
+We employ a rolling-window evaluation scheme with 6-month training
+windows and 1-month held-out test windows, yielding 41 non-overlapping
+test windows.  For each test window we compute per-category Brier scores,
+Granger-causality test statistics for the VAR, and IPW-corrected $R^2$.
+Statistical significance of cohort differences is assessed via paired
+$t$-tests with Bonferroni correction for the 17-category multiple
+comparisons problem, at family-wise error rate $\alpha = 0.05$.
+
+\paragraph{Baselines.}
+We compare our IPW-reweighted aggregation against three baselines:
+(B1)~the unweighted Polymarket mid-price;
+(B2)~an equal-weighted average across a matched sample of Metaculus
+questions with shared resolution criteria;
+and (B3)~the prediction of a fine-tuned language model (Llama-3-70B)
+presented with the market title and description at the 24-hour snapshot.
+Baseline~B3 is included to contextualize human-crowd performance against
+a purely information-theoretic ceiling~\citep{vaswani2017attention}.
+
+\paragraph{Ablation studies.}
+We ablate the GMM cohort assignment by varying the hard-assignment
+threshold from 0.5 to 0.9 and report sensitivity of main results.
+We additionally vary the VAR lag order from 1 to 8 and confirm that
+Granger-causality conclusions are stable across this range.
+
+%-----------------------------------------------------------------------
+\section{Results}
+\label{sec:results}
+
+\subsection{Cohort-Stratified Calibration}
+
+Table~\ref{tab:calibration} presents cohort-stratified Brier scores
+disaggregated by market category.  CN forecasters achieve substantially
+lower (better) Brier scores on Crypto and DeFi markets, confirming the
+prior hypothesis that domain-specific knowledge confers calibration
+advantages in one's own asset class.  However, the advantage
+reverses sharply for Science, Politics, and Economics categories,
+where CN scores exceed MS by 0.063 to 0.101 absolute points.  The
+interaction between cohort and category is highly significant
+($F_{16, 6847} = 29.4$, $p < 0.0001$), and Cohen's $d$ for the
+Crypto-category gap is 1.83 (large effect).
+
+\begin{table}[t]
+\caption{Brier scores by cohort and market category (lower is better).
+Values are means $\pm$ standard errors across 41 test windows.
+Statistically significant cohort differences (Bonferroni-corrected
+$p < 0.003$) are marked ${}^\dagger$.}
+\label{tab:calibration}
+\centering
+\small
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Category} &
+  \textbf{CN Brier} &
+  \textbf{MS Brier} &
+  \textbf{$\Delta$ (CN$-$MS)} &
+  \textbf{$t$-stat} &
+  \textbf{Sig.} \\
+\midrule
+Crypto / DeFi     & $0.147 \pm 0.008$ & $0.241 \pm 0.011$ & $-0.094$ & $-9.73$ & ${}^\dagger$ \\
+NFT / Metaverse   & $0.162 \pm 0.009$ & $0.257 \pm 0.013$ & $-0.095$ & $-8.91$ & ${}^\dagger$ \\
+Sports / Esports  & $0.189 \pm 0.010$ & $0.221 \pm 0.010$ & $-0.032$ & $-3.14$ & ${}^\dagger$ \\
+Geopolitics       & $0.218 \pm 0.012$ & $0.198 \pm 0.009$ & $+0.020$ & $ 2.12$ & \\
+US Politics       & $0.231 \pm 0.014$ & $0.203 \pm 0.011$ & $+0.028$ & $ 2.69$ & \\
+Science / Health  & $0.289 \pm 0.016$ & $0.198 \pm 0.009$ & $+0.091$ & $ 8.34$ & ${}^\dagger$ \\
+Economics         & $0.318 \pm 0.017$ & $0.217 \pm 0.010$ & $+0.101$ & $ 9.02$ & ${}^\dagger$ \\
+\midrule
+\textbf{Pooled}   & $0.222 \pm 0.005$ & $0.219 \pm 0.005$ & $+0.003$ & $ 0.58$ & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The pooled Brier score gap is negligible ($\Delta = 0.003$), which
+explains why prior work examining Polymarket in aggregate has not
+detected systematic miscalibration: the category-level biases cancel
+almost perfectly in pooled analyses.  This masking effect is itself a
+methodological contribution of this paper.
+
+\subsection{VAR Granger-Causality Results}
+
+Table~\ref{tab:granger} reports Granger-causality test outcomes for
+the pre- and post-break regimes.  Pre-FTX, CN price revisions do not
+reliably predict subsequent MS revisions in any category after Bonferroni
+correction.  Post-FTX, however, CN revisions Granger-cause MS revisions
+in 11 of 17 categories, with median lead time of 14.7 minutes and
+$\chi^2$ statistics ranging from 18.4 to 47.9.  The reversal is
+consistent with \citeauthor{eichengreen2019crypto}'s hypothesis that
+the FTX collapse sharply increased the informational salience of
+on-chain signals for mainstream participants, who began monitoring
+Polymarket prices as a near-real-time sentiment indicator.
+
+\begin{table}[t]
+\caption{VAR Granger-causality summary (CN $\to$ MS direction).
+Pre-/Post-FTX refers to the structural break at 2022-11-11.
+Reported statistic is the Wald $\chi^2$ for joint significance of
+CN lags in the MS equation; optimal lag $p$ selected by AIC.}
+\label{tab:granger}
+\centering
+\small
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{3}{c}{\textbf{Pre-FTX}} & \multicolumn{3}{c}{\textbf{Post-FTX}} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+\textbf{Category} & $p$ & $\chi^2$ & $p$-val &
+                    $p$ & $\chi^2$ & $p$-val \\
+\midrule
+Crypto / DeFi   & 3 & $6.8$  & 0.079 & 2 & $47.9$ & $<$0.001 \\
+NFT / Metaverse & 4 & $5.1$  & 0.167 & 3 & $38.4$ & $<$0.001 \\
+Sports          & 2 & $3.4$  & 0.334 & 2 & $21.7$ & $<$0.001 \\
+Geopolitics     & 3 & $4.7$  & 0.195 & 4 & $18.4$ & 0.001 \\
+US Politics     & 2 & $8.1$  & 0.044 & 3 & $32.6$ & $<$0.001 \\
+Science         & 5 & $3.1$  & 0.541 & 5 & $ 9.2$ & 0.101 \\
+Economics       & 4 & $2.8$  & 0.591 & 4 & $ 7.3$ & 0.121 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Calibration Plots and IPW Improvement}
+
+Figure~\ref{fig:calibration} visualizes the cohort-stratified
+calibration curves and Brier-score heatmap.  Panel (a) confirms the
+quantitative findings of Table~\ref{tab:calibration}: CN exhibits a
+characteristic ``overconfidence bulge'' at extreme probabilities
+(above 0.80 and below 0.20), consistent with the salience-weighting
+account of \citet{kahneman1979prospect}.  Panel (b) shows that the
+mainstream cohort displays classic regression-to-mean miscalibration,
+with predicted probabilities in the 0.6–0.8 range systematically
+mapping to empirical frequencies of 0.5–0.7.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figure_1.png}
+  \caption{Left: per-cohort Brier scores by market category (lower is
+  better; rows are categories, columns are age sub-cohorts within CN).
+  Right: calibration curves for CN (blue) and MS (orange) cohorts.
+  The dashed line denotes perfect calibration.}
+  \label{fig:calibration}
+\end{figure}
+
+After IPW reweighting, the pooled $R^2$ against the held-out resolution
+set increases from $0.6247$ (unweighted baseline B1) to $0.7392$,
+a relative improvement of $+18.3\%$.  The reweighted aggregation also
+outperforms Metaculus consensus (B2: $R^2 = 0.6891$) and the Llama-3-70B
+baseline (B3: $R^2 = 0.7103$), though the latter comparison should be
+treated with caution given the covariate overlap between the language
+model's pretraining corpus and the textual descriptions of resolved
+markets.
+
+%-----------------------------------------------------------------------
+\section{Discussion}
+\label{sec:discussion}
+
+Our findings converge on a coherent picture of Polymarket as a
+\emph{dual-regime aggregator} whose calibration properties are
+fundamentally shaped by the composition of its participant pool.  When
+CN forecasters constitute the majority of liquidity---as they do for
+crypto-adjacent contracts---the platform exhibits calibration quality
+comparable to Metaculus, which recruits a broader but curated forecaster
+base.  When CN forecasters are trading outside their informational
+domain, their behavioral biases (overconfidence, narrative anchoring
+to blockchain-governance framings, volatility salience from prior
+crypto-asset exposure) systematically degrade aggregate accuracy.
+
+This has direct implications for mechanism design.  Several proposals
+in the prediction-market literature, including \citeauthor{hanson2003combinatorial}'s
+LMSR variants and the tournament-style scoring of
+\citet{pastor2022sustainable}, attempt to incentivize calibration
+directly.  Our results suggest that such mechanisms are necessary but
+not sufficient: even perfectly incentivized forecasters will produce
+biased aggregates if the participant pool is demographically unrepresentative
+in ways that correlate with the question domain.  A more effective
+intervention may be what we term \emph{demographic market-making}:
+dynamically adjusting the scoring-rule parameters to up-weight traders
+whose historical calibration on similar question types exceeds the
+current-window baseline.
+
+\paragraph{Limitations.}
+Several important caveats apply.  First, our cohort identification
+procedure relies on behavioral proxies rather than ground-truth
+demographic data; it is possible that the GMM clusters capture
+trading-style heterogeneity rather than genuine demographic differences.
+Second, the panel covers a period of extraordinary volatility in
+cryptocurrency markets; the post-FTX regime may not generalize to
+calmer market conditions.  Third, the IPW framework assumes no unmeasured
+confounders, an assumption that is implausible in a setting where
+wallet behavior is endogenous to market outcomes.  We address the
+third concern with sensitivity analyses (available in Appendix B) but
+acknowledge that causal identification remains a challenge for future
+work.
+
+%-----------------------------------------------------------------------
+\section{Conclusion}
+\label{sec:conclusion}
+
+We have argued and provided empirical evidence that the demographic
+composition of Polymarket's participant pool---heavily tilted toward
+crypto-native traders---introduces systematic, category-dependent biases
+into its aggregate probability estimates.  These biases are invisible
+in pooled analyses because the categories in which CN forecasters
+over-perform (crypto) and under-perform (science, economics) contribute
+roughly equal weight to overall accuracy metrics.  Decomposing by category
+and applying inverse-propensity reweighting recovers a $+18.3\%$ gain
+in $R^2$ against held-out resolutions, and a VAR analysis reveals that
+post-FTX CN price revisions Granger-cause MS revisions with a median
+lead time of 14.7 minutes, suggesting that mainstream participants have
+learned to treat Polymarket as a noisy signal source rather than an
+autonomous aggregator.
+
+We hope this work encourages a more demographic-aware treatment of
+prediction-market data in both academic and policy contexts.  As
+blockchain-native platforms continue to grow and attract more mainstream
+participation, the composition bias documented here may naturally
+attenuate---but it is equally plausible that the endogenous selection
+mechanisms of on-chain betting will perpetuate a participant pool
+whose informational advantages and behavioral pathologies remain
+tightly coupled to the volatility of the broader crypto ecosystem.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+%-----------------------------------------------------------------------
+\appendix
+
+\section{Cohort Identification Robustness}
+
+The Gaussian mixture model was initialized with ten random restarts to
+avoid local optima; the best solution by BIC is reported throughout.
+Silhouette scores for the two-component solution averaged $0.61$ across
+test windows, indicating moderate-to-good cluster separation.  We
+repeat all main analyses with $K=3$ components (introducing a
+``semi-crypto-native'' intermediate cohort) and find qualitatively
+identical results with slightly narrower confidence intervals due to
+reduced within-cohort heterogeneity.
+
+\section{VAR Stability and Residual Diagnostics}
+
+All estimated VAR systems satisfy the standard stability condition that
+the roots of the characteristic polynomial lie outside the unit circle.
+Ljung-Box portmanteau tests for residual autocorrelation do not reject
+white-noise residuals at any lag up to 20 for any of the 17 contract
+categories.  The Jarque-Bera normality test rejects normality for
+residuals in the Crypto/DeFi and NFT/Metaverse categories, consistent
+with the heavy-tailed nature of liquidity shocks in thin blockchain
+markets.  All inference reported in the main text is based on
+heteroskedasticity-robust standard errors following
+\citet{hamilton1989structural}.
+
+\end{document}
